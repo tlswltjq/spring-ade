@@ -55,7 +55,7 @@
           <output class="preview" aria-live="polite" data-title="저장할 답" th:id="|question-${question.number}-text-preview|"></output>
         </th:block>
         <ul th:if="${question.answer == null and !analysis.answerable}" class="choices"><li th:each="option : ${question.options}" th:text="${option.label}">이것 (추천)</li></ul>
-        <p class="line" th:text="|추천하는 이유: ${question.reason}|">추천하는 이유</p>
+        <p class="line" th:text="|추천 이유: ${question.reason}|">추천 이유</p>
       </fieldset>
       <div class="actions" th:if="${analysis.answerable and analysis.undecided}"><button id="answer" class="primary">답변 저장</button></div>
       <div class="actions" th:if="${analysis.answering?.button != null}"><button id="continue" class="primary" th:text="${analysis.answering.button}">답하고 분석</button></div>

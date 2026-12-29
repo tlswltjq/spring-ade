@@ -104,7 +104,7 @@ class TaskEvidencePageTest(
         checks("att_1", "." to "./gradlew test")
 
         assertEquals(
-            "보고함 59분 전 에이전트가 스스로 적은 말이고, ADE가 확인한 것이 아닙니다. 테스트에 대해 무엇이라고 적었든, 아래의 검증은 ADE가 따로 실행한 것입니다. 마지막 말 보기(1번째 실행)",
+            "보고함 59분 전 에이전트가 직접 작성한 내용이며, ADE가 확인한 결과가 아닙니다. 테스트 결과는 ADE가 별도로 실행한 아래 검증을 기준으로 확인해 주세요. 마지막 말 보기(1번째 실행)",
             row("agent"),
         )
         assertEquals("#attempt-1-response", page().href("evidence-agent-link"))
@@ -159,15 +159,15 @@ class TaskEvidencePageTest(
         pullRequest()
         attempt("att_1", 1)
         fix(1, "MERGE_REVIEW", result = "APPROVED", report = "<b>좋다</b>")
-        assertEquals("승인 방금 병합해도 된다고 보았습니다. 리뷰한 에이전트: reviewer 리뷰한 글 <b>좋다</b> 원문 <b>좋다</b>", row("review"))
+        assertEquals("승인 방금 병합 가능하다고 판단했습니다. 리뷰한 에이전트: reviewer 리뷰한 글 <b>좋다</b> 원문 <b>좋다</b>", row("review"))
 
         jdbcClient.sql("update pull_request set head_commit = 'c2'").update()
-        assertEquals("지난 커밋 방금 앞의 커밋(c1)을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다. 그때는 병합해도 된다고 보았습니다. 리뷰한 에이전트: reviewer 리뷰한 글 <b>좋다</b> 원문 <b>좋다</b>", row("review"))
+        assertEquals("지난 커밋 방금 앞의 커밋(c1)을 본 리뷰입니다. 그 뒤에 바뀐 것은 보지 않았습니다. 그때는 병합 가능하다고 판단했습니다. 리뷰한 에이전트: reviewer 리뷰한 글 <b>좋다</b> 원문 <b>좋다</b>", row("review"))
 
         jdbcClient.sql("update pull_request set head_commit = 'c1'").update()
         jdbcClient.sql("update task_fix set result = 'HELD'").update()
         autoMerge("HELD", reason = "리뷰가 `넘겼다`")
-        assertTrue(row("review").startsWith("사람에게 넘김 방금 병합해도 된다고 하지 않고 사람에게 넘겼습니다. 리뷰한 에이전트: reviewer 사람에게 넘긴 이유: 리뷰가 넘겼다"))
+        assertTrue(row("review").startsWith("확인 필요 방금 병합 가능하다고 판단하지 않았습니다. 리뷰한 에이전트: reviewer 직접 확인이 필요한 이유: 리뷰가 넘겼다"))
     }
 
     @Test
@@ -177,15 +177,15 @@ class TaskEvidencePageTest(
         pullRequest()
         attempt("att_1", 1)
         fix(1, "MERGE_REVIEW", result = "HELD", report = "${FixResult.REVIEW_UNFINISHED} 병합할 커밋이 검증을 통과하지 못했습니다.")
-        autoMerge("HELD", reason = "병합 전 리뷰를 끝내지 못했습니다.")
+        autoMerge("HELD", reason = "병합 전 리뷰를 완료하지 못했습니다.")
 
-        assertTrue(row("review").startsWith("사람에게 넘김 방금 리뷰를 끝내지 못해 사람에게 넘겼습니다. 리뷰할 에이전트: reviewer"), row("review"))
+        assertTrue(row("review").startsWith("확인 필요 방금 리뷰를 완료하지 못해 직접 확인이 필요합니다. 리뷰할 에이전트: reviewer"), row("review"))
 
         // 한 번 더 할 것이면 아직 넘긴 것이 아니다.
         jdbcClient.sql("update auto_merge set status = 'WAITING', reason = '잠시 뒤 한 번 더 리뷰합니다.'").update()
-        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 끝내지 못했습니다. 리뷰할 에이전트: reviewer 자동 병합: 잠시 뒤 한 번 더 리뷰합니다."), row("review"))
+        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 완료하지 못했습니다. 리뷰할 에이전트: reviewer 자동 병합: 잠시 뒤 한 번 더 리뷰합니다."), row("review"))
         jdbcClient.sql("delete from auto_merge").update()
-        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 끝내지 못했습니다. 리뷰할 에이전트: reviewer 리뷰한 글"), row("review"))
+        assertTrue(row("review").startsWith("끝나지 않음 방금 리뷰를 완료하지 못했습니다. 리뷰할 에이전트: reviewer 리뷰한 글"), row("review"))
     }
 
     @Test
@@ -274,7 +274,7 @@ class TaskEvidencePageTest(
         baseCi("FAILED")
         autoMerge("MERGED", after = "FAILED", revert = "https://github.com/octo/sample/pull/9")
         assertEquals("ADE가 병합 방금 프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", row("merge"))
-        assertEquals("실패 병합한 커밋에서 기준 브랜치의 CI가 실패했습니다. 되돌리는 PR #9", row("after"))
+        assertEquals("실패 병합한 커밋에서 기준 브랜치의 CI가 실패했습니다. 롤백 PR #9", row("after"))
         listOf("PASSED" to "통과", "WATCHING" to "확인 중", "UNKNOWN" to "알 수 없음").forEach { (after: String, label: String) ->
             baseCi(after)
             assertTrue(row("after").startsWith("$label "), label)

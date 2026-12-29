@@ -131,14 +131,14 @@ enum class FixResult {
     ;
 
     companion object {
-        const val REVIEW_UNFINISHED = "리뷰를 끝내지 못했다."
+        const val REVIEW_UNFINISHED = "리뷰를 완료하지 못했습니다."
 
         // 다시 하면 될 수 있는 까닭과, 다시 해도 같은 까닭의 처음. 까닭을 따로 저장하지 않아 이 글로 가린다.
-        const val REVIEW_REPEATABLE = "$REVIEW_UNFINISHED 다시 하면 될 수 있다."
-        const val REVIEW_NOT_REPEATED = "$REVIEW_UNFINISHED 스스로 다시 하지 않는다."
+        const val REVIEW_REPEATABLE = "$REVIEW_UNFINISHED 다시 시도하면 완료될 수 있습니다."
+        const val REVIEW_NOT_REPEATED = "$REVIEW_UNFINISHED 자동으로 다시 시도하지 않습니다."
 
         // 통과시켰지만 등급을 알아볼 수 없다는 이유의 처음.
-        const val REVIEW_UNGRADED = "리뷰어가 병합해도 된다고 했지만 등급을 정해 둔 모양대로 적지 않았습니다."
+        const val REVIEW_UNGRADED = "리뷰어가 병합 가능하다고 판정했지만 변경 등급을 정해진 형식으로 작성하지 않았습니다."
 
         // 검증을 통과하지 못한 이유의 처음.
         const val REVIEW_CHECK_FAILED = "병합할 커밋이 검증을 통과하지 못했습니다."

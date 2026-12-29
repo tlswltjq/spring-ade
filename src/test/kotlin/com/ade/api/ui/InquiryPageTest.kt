@@ -53,7 +53,7 @@ class InquiryPageTest(
         val page: Page = client.get("/ui/tasks/tsk_1")
         assertEquals("답변 필요", page.lines[page.lines.indexOf("#7") + 1].substringBefore(" 취소"))
         assertTrue("Q$id. 지난 <b>토큰</b>을 어떻게 할까?" in page.text, page.text)
-        assertTrue("기한까지 둔다 (추천)" in page.text && "추천하는 이유: 끊기지 않는다" in page.text, page.text)
+        assertTrue("기한까지 둔다 (추천)" in page.text && "추천 이유: 끊기지 않는다" in page.text, page.text)
         assertFalse("<b>토큰" in page.html)
 
         assertEquals("302 /ui/tasks/tsk_1", send(PageForm(page, "inquiry-$id-send").request(port, "option" to "2")))

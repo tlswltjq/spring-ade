@@ -121,7 +121,7 @@ class GoalEndToEndTest(
         assertEquals(listOf("1", "2"), repository.merges.map { it.substringBefore(' ') })
         assertEquals("2", git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines().size.toString())
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(101, 102, 103) }
-        waitUntil("끝난 것을 알리지 않았다") { repository.comments[101].orEmpty().any { "**목표가 끝났다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
+        waitUntil("끝난 것을 알리지 않았다") { repository.comments[101].orEmpty().any { "**목표를 완료했습니다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
         assertEquals(1, repository.comments[101].orEmpty().size)
         assertTrue("목표: #101" in repository.issues.getValue(102) && "## 완료 조건" in repository.issues.getValue(102), repository.issues.getValue(102))
     }
@@ -173,7 +173,7 @@ class GoalEndToEndTest(
         assertEquals(setOf(102, 103), repository.notPlannedIssues.toSet())
         waitUntil("닫은 까닭을 적지 않았다") { repository.comments[1].orEmpty().any { "한 줄만 둔다" in it } }
         assertEquals(1, repository.comments[1].orEmpty().size, "${repository.comments[1]}")
-        assertEquals(1, repository.comments[101].orEmpty().count { "**지시를 더했다**" in it }, "${repository.comments[101]}")
+        assertEquals(1, repository.comments[101].orEmpty().count { "**새로운 지시를 추가했습니다**" in it }, "${repository.comments[101]}")
 
         val other: String = "$goals/${call(post(goals, """{"instruction":"fake-claude.txt의 이름을 정한다\nfake-claude: goal-asks"}""", "Idempotency-Key" to "two"), 201)["id"].asString()}"
         val issue: Int = waitFor(other) { !it["issueUrl"].isNull }["issueUrl"].asString().substringAfterLast('/').toInt()
@@ -194,7 +194,7 @@ class GoalEndToEndTest(
         assertEquals(listOf("바르게 고쳤다", "바르게 고쳤다"), git.run(gitHub.folderOf("octo/first"), "show", "main:fake-claude.txt").trim().lines())
         assertEquals(2, repository.pullRequests.size)
         assertEquals(listOf("RETURNED PUSHED APPROVED", "RETURNED PUSHED APPROVED"), query("select group_concat(result order by fix_number separator ' ') from task_fix group by task_id"))
-        waitUntil("병합한 것을 알리지 않았다") { (1..2).all { "앞의 리뷰에서 지적받은 것은 고치고 다시 리뷰했다." in repository.comments[it].orEmpty().joinToString() } }
+        waitUntil("병합한 것을 알리지 않았다") { (1..2).all { "이전 리뷰의 지적 사항은 수정한 뒤 다시 리뷰했습니다." in repository.comments[it].orEmpty().joinToString() } }
         // 넘기거나 고쳤다고 알리지 않는다.
         assertEquals(listOf(1, 1), (1..2).map { repository.comments[it].orEmpty().size })
     }
@@ -204,9 +204,9 @@ class GoalEndToEndTest(
     fun startsFromIssue() {
         repository.issues[5] = "fake-claude.txt에 두 줄을 더한다\nfake-claude: goal"
         repository.comment(5, "/ade 목표")
-        waitUntil("시작하지 않았다") { repository.comments[5].orEmpty().any { "이 이슈를 목표로 맡았다" in it && "규칙에 맞는 PR은 ADE가 병합하고" in it } }
+        waitUntil("시작하지 않았다") { repository.comments[5].orEmpty().any { "이 이슈를 목표로 접수했습니다" in it && "자동 병합 규칙을 충족한 PR은 ADE가 병합하고" in it } }
         restart()
-        waitUntil("끝난 것을 알리지 않았다") { repository.comments[5].orEmpty().any { "**목표가 끝났다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
+        waitUntil("끝난 것을 알리지 않았다") { repository.comments[5].orEmpty().any { "**목표를 완료했습니다.**" in it && "- 병합한 PR: #1, #2 (ADE가 2개)" in it } }
         waitUntil("끝난 이슈를 닫지 않았다") { repository.closedIssues == setOf(5, 101, 102) }
         assertEquals(setOf(101, 102), repository.createdIssues.toSet())
         assertEquals(emptyList<Int>(), repository.notPlannedIssues.toList())
@@ -218,9 +218,9 @@ class GoalEndToEndTest(
         repository.comment(6, "/ade 목표")
         waitUntil("묻지 않았다") { repository.comments[6].orEmpty().any { "파일의 이름을 무엇으로 할까" in it } }
         repository.comment(6, "/ade 중지")
-        waitUntil("멈추지 않았다") { repository.comments[6].orEmpty().any { "이 이슈는 닫지 않는다" in it } }
+        waitUntil("멈추지 않았다") { repository.comments[6].orEmpty().any { "이 이슈는 닫지 않습니다" in it } }
         repository.comment(6, "/ade 목표")
-        waitUntil("다시 시작하지 않았다") { repository.comments[6].orEmpty().count { "이 이슈를 목표로 맡았다" in it } == 2 }
+        waitUntil("다시 시작하지 않았다") { repository.comments[6].orEmpty().count { "이 이슈를 목표로 접수했습니다" in it } == 2 }
         assertTrue(6 !in repository.closedIssues)
     }
 

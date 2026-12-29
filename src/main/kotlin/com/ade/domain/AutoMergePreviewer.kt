@@ -85,8 +85,8 @@ class AutoMergePreviewer(
 
     // GitHub에 묻지 않아도 아는 것. 더 확인해야 하면 null이다.
     private fun findKnown(candidate: MergeCandidate): Outlook? = when (candidate.task.status) {
-        TaskStatus.FAILED -> Outlook(MergeOutlook.HELD, "작업이 실패해 사람이 볼 차례입니다.")
-        TaskStatus.CANCELED -> Outlook(MergeOutlook.HELD, "작업을 취소해 사람이 볼 차례입니다.")
+        TaskStatus.FAILED -> Outlook(MergeOutlook.HELD, "작업이 실패해 직접 확인해야 합니다.")
+        TaskStatus.CANCELED -> Outlook(MergeOutlook.HELD, "작업이 취소되어 직접 확인해야 합니다.")
         TaskStatus.ASKED -> Outlook(MergeOutlook.UNKNOWN, "ADE가 물은 것에 답을 기다립니다. 답하면 이어서 한 뒤에 봅니다.")
         TaskStatus.PR_OPENED -> findRecorded(candidate)
         else -> Outlook(MergeOutlook.UNKNOWN, if (taskFixReader.findCurrent(candidate.task)?.cause is FixCause.MergeReview) "병합 전 리뷰를 하고 있습니다. 끝난 뒤에 봅니다." else "ADE가 이 PR을 고치고 있습니다. 끝난 뒤에 봅니다.")
@@ -138,7 +138,7 @@ class AutoMergePreviewer(
         val candidate: MergeCandidate = with(recorded) { MergeCandidate(task, projectId, pullRequest, now, policy, last) }
         judge.findProblem(candidate)?.let { problem ->
             // 켜지 않은 동안에는 이 commit을 언제부터 봤는지 적지 않아, CI가 없는 저장소인지 아직 시작하지 않은 것인지 가릴 수 없다.
-            if (problem is MergeObstacle.Wait && candidate.pullRequest.ciStatus == null && candidate.last == null) return unknown("CI 기록이 없습니다. 켠 뒤 30분 안에 CI가 돌지 않으면 직접 확인할 PR로 넘깁니다.")
+            if (problem is MergeObstacle.Wait && candidate.pullRequest.ciStatus == null && candidate.last == null) return unknown("CI 기록이 없습니다. 자동 병합을 켠 뒤 30분 안에 CI가 실행되지 않으면 직접 확인해야 하는 PR로 분류합니다.")
             return outlookOf(problem)
         }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
@@ -146,7 +146,7 @@ class AutoMergePreviewer(
         judge.findReviewProblem(candidate, review, fixes)?.let { return outlookOf(it) }
         val files: List<ChangedFile> = judge.findFiles(candidate)
         judge.findContentProblem(candidate, fixes, files)?.let { return outlookOf(it) }
-        if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("앞의 리뷰에서 지적받은 것을 고친 뒤에 다시 리뷰합니다.")
+        if (review?.result == FixResult.RETURNED) return judge.findFixProblem(candidate)?.let { outlookOf(it) } ?: unknown("이전 리뷰의 지적 사항을 수정한 뒤 다시 리뷰합니다.")
         val doubt: String? = judge.findDoubt(candidate, fixes, files)
         val deepReview: TaskFix? = if (doubt == null) null else judge.findReview(candidate, fixes, isDeep = true)
         judge.findReviewProblem(candidate, deepReview, fixes)?.let { return outlookOf(it) }
@@ -160,9 +160,9 @@ class AutoMergePreviewer(
         return Outlook(
             MergeOutlook.CANDIDATE,
             when {
-                base.behind > 0 -> "기준 브랜치를 합치고 CI를 다시 통과하면 리뷰합니다."
+                base.behind > 0 -> "기준 브랜치를 병합하고 CI를 다시 통과하면 리뷰합니다."
                 isReviewed -> "리뷰까지 통과했습니다. 바로 병합할 수 있습니다."
-                doubt != null -> "$doubt ${if (review == null) "리뷰와 깊은 리뷰를" else "깊은 리뷰를"} $passing 병합합니다."
+                doubt != null -> "$doubt ${if (review == null) "리뷰와 심층 리뷰를" else "심층 리뷰를"} $passing 병합합니다."
                 else -> "규칙에 맞습니다. 리뷰를 $passing 병합합니다."
             },
         )

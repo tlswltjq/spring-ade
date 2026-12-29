@@ -12,7 +12,7 @@
         <p class="state"><span class="badge" th:classappend="|tone-${row.badge.tone}|" th:text="${row.badge.label}">통과</span> <time class="muted" th:if="${row.at != null}" th:title="${row.at.full}" th:text="${row.at.text}">3분 전</time></p>
         <p th:text="${row.summary}">2개를 실행해 모두 통과했습니다. 바뀐 파일은 4개입니다.</p>
         <p class="sub" th:each="note : ${row.notes}" th:text="${note}">파일만 봅니다. 코드를 실행해 보지는 않았습니다.</p>
-        <p th:if="${row.link != null}"><a th:if="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" target="_blank" rel="noreferrer" th:text="${row.link.label}">되돌리는 PR #9</a><a th:unless="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" th:text="${row.link.label}">마지막 말 보기</a></p>
+        <p th:if="${row.link != null}"><a th:if="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" target="_blank" rel="noreferrer" th:text="${row.link.label}">롤백 PR #9</a><a th:unless="${row.link.external}" th:id="|evidence-${row.key}-link|" th:href="${row.link.href}" th:text="${row.link.label}">마지막 말 보기</a></p>
         <details th:unless="${row.runs.isEmpty()}" th:id="|evidence-${row.key}-runs|" th:open="${row.opensRuns}">
           <summary th:id="|evidence-${row.key}-runs-summary|" th:text="|명령 ${row.runs.size()}개|">명령 2개</summary>
           <ul th:replace="~{ui/evidence :: runs(${row.runs})}"></ul>

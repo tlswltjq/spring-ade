@@ -35,7 +35,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             val (task: TaskId, asked: InquiryId) = announce()
             post(it.replace("QQ", asked.label))
             track(2)
-            assertTrue(state(task).startsWith("HELD ${me}가 앞에서 쓴 답("), "$it: ${state(task)}")
+            assertTrue(state(task).startsWith("HELD ${me}가 이전에 작성한 답변("), "$it: ${state(task)}")
             push(12, 3)
             runReview()
             baseCi(CiStatus.PASSED)
@@ -75,7 +75,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         track()
         baseCi(CiStatus.PASSED)
         track(2)
-        assertTrue(state(task).startsWith("HELD ${me}가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 ${asked.label}에 기존 답변과 다른 답변을 작성했습니다."), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -148,7 +148,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             review("환불 금액이 두 배가 된다.\nVERDICT: HOLD")
             runNextTask.execute()
             track(2)
-            assertTrue(question() != asked && "환불 금액이 두 배가 된다" in comments.written.last() && "바뀐 파일이 12개라" in comments.written.last(), comments.written.last())
+            assertTrue(question() != asked && "환불 금액이 두 배가 된다" in comments.written.last() && "변경된 파일이 12개로" in comments.written.last(), comments.written.last())
             assertEquals(emptyList<String>(), pullRequests.merged.toList())
             post("/ade ${question().label} 1")
             track(2)
@@ -186,7 +186,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         pullRequests.files = { listOf(file(".github/workflows/deploy.yml"), file("services/ledger/Ledger.kt")) }
         val task: TaskId = open(12)
         track()
-        assertTrue("규칙에도 걸렸습니다. 사람이 보기로 한 파일을 바꿨습니다: `.github/workflows/deploy.yml`" in comments.written.last(), comments.written.last())
+        assertTrue("프로젝트의 자동 병합 규칙도 충족하지 못했습니다. 보호 경로의 파일을 변경했습니다: `.github/workflows/deploy.yml`" in comments.written.last(), comments.written.last())
         baseCi(CiStatus.RUNNING)
         post("/ade ${question().label} 1")
         track(2)
@@ -208,11 +208,11 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         list(12)
         track(2)
         val task: TaskId = taskOf(12)
-        assertTrue("다른 사람의 의견을 기다리지 않고 병합합니다" in comments.written.last(), comments.written.last())
+        assertTrue("다른 의견을 기다리지 않고 병합합니다" in comments.written.last(), comments.written.last())
         post("/ade ${question().label} 1")
         say("잠깐만요", login = me, association = "OWNER")
         track(2)
-        assertTrue("${me}가 쓴 말(잠깐만요" in state(task), state(task))
+        assertTrue("${me}가 작성한 의견(잠깐만요" in state(task), state(task))
         post("/ade ${question().label} 1")
         say("/ade 확인했습니다", login = AUTHOR, association = "NONE")
         say("감사합니다!")
@@ -273,7 +273,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         track()
         post("/ade 이번 배포에는 넣지 마세요")
         track()
-        assertTrue("질문의 답으로 받지 않았다" in comments.written.last(), comments.written.last())
+        assertTrue("질문에 대한 답변으로 처리하지 않았습니다" in comments.written.last(), comments.written.last())
         say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
         pass()
         runReview()
@@ -283,7 +283,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         ciRuns.status = { CiStatus.PASSED }
         track(2)
         assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
-        assertTrue("앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다." in comments.written.last() && "결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
+        assertTrue("이전 리뷰에서 담당자의 결정이 필요하다고 한 사항이 아직 결정되지 않았습니다." in comments.written.last() && "결제 규칙이 바뀐다" in comments.written.last(), comments.written.last())
         // 새 commit이 통과해도 받지 못한 말이 남아 있다.
         push(12, 2)
         runReview()
@@ -322,7 +322,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             track(2)
             baseCi(CiStatus.PASSED)
             track(2)
-            assertEquals("HELD ${asked.label}의 답으로 받은 댓글을 고쳤거나 지웠습니다.", state(task).substringBefore(" 다시"), "$edit")
+            assertEquals("HELD ${asked.label}에 답변한 댓글이 수정되거나 삭제되어", state(task).substringBefore(" 다시"), "$edit")
             post("/ade ${question().label} 1")
             track(2)
             assertEquals("MERGED null 2", "${state(task)} ${rows("select id from inquiry").size}", "$edit")
@@ -357,7 +357,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             track(2)
             baseCi(CiStatus.PASSED)
             track(2)
-            assertTrue(comments.written.none { "고쳤거나 지웠습니다" in it }, "$body: ${comments.written.last()}")
+            assertTrue(comments.written.none { "수정되거나 삭제" in it }, "$body: ${comments.written.last()}")
             // 규칙을 더했을 때 물은 것이 남아 있다. 그 답을 기다린다.
             post("/ade ${question().label} 1")
             track(2)
@@ -390,15 +390,15 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         baseCi(CiStatus.RUNNING)
         // 처음 알리는 파일을 앞에 적는다.
         listOf<Pair<String, (AutoMergePolicy) -> AutoMergePolicy>>(
-            "사람이 보기로 한 파일을 바꿨습니다: `services/ledger/Ledger.kt`" to { it.copy(protectedPaths = it.protectedPaths + "services/ledger") },
-            "바뀐 파일이 8개라 정해 둔 5개를" to { it.copy(maxFiles = 5) },
+            "보호 경로의 파일을 변경했습니다: `services/ledger/Ledger.kt`" to { it.copy(protectedPaths = it.protectedPaths + "services/ledger") },
+            "변경된 파일이 8개로, 설정된 최대 5개를" to { it.copy(maxFiles = 5) },
         ).forEach { (expected, edit) ->
             post("/ade ${question().label} 1")
             track(2)
             assertEquals("ACTIVE", state(task).substringBefore(' '))
             saveAutoMerge.execute(viewer, project.id, edit(getAutoMerge.execute(viewer, project.id)))
             track(2)
-            assertTrue("의 답을 받은 뒤에 규칙에 새로 걸렸습니다. $expected" in comments.written.last(), comments.written.last())
+            assertTrue("의 답변 이후 자동 병합 규칙을 벗어난 항목이 새로 확인됐습니다. $expected" in comments.written.last(), comments.written.last())
         }
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
@@ -425,7 +425,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("리뷰어의 글에 서버가 쓰는 문장이 들어 있어도 알린 것으로 치지 않는다. 규칙이 새로 걸린 것보다 동료의 새 의견을 먼저 본다")
     fun ignoresQuotedMarks() {
         val project: Project = turnOn()
-        review("이 문장을 바꾼다: \"지금은 다시 리뷰할 수 없어, 1번으로 답하면 그 뒤에 달리는 다른 사람의 의견을 기다리지 않고 병합합니다.\"\nVERDICT: HOLD")
+        review("이 문장을 바꾼다: \"현재는 다시 리뷰할 수 없습니다. 1번을 선택하면 이후에 달리는 다른 의견을 기다리지 않고 병합합니다.\"\nVERDICT: HOLD")
         pullRequests.files = { listOf(file("services/ledger/Ledger.kt")) }
         val task: TaskId = open(12)
         track()
@@ -467,7 +467,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         baseMerges.fails = true
         push(12, 2)
         track()
-        assertTrue(state(task).startsWith("WAITING 새 커밋이나 기준 브랜치를 받지 못했습니다."), state(task))
+        assertTrue(state(task).startsWith("WAITING 새 커밋이나 기준 브랜치를 가져오지 못했습니다."), state(task))
         post("/ade ${question().label} 1")
         pass()
         val other: TaskId = open(13)
@@ -625,7 +625,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         assertEquals("RETURNED []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
         say("/ade 지적이 틀렸습니다", login = AUTHOR, association = "NONE")
         track(2)
-        assertTrue("마지막으로 끝낸 리뷰가 고칠 것을 적었습니다." in comments.written.last() && "이중 결제가 난다" in comments.written.last(), comments.written.last())
+        assertTrue("마지막으로 완료한 리뷰에서 수정이 필요한 사항이 발견됐습니다." in comments.written.last() && "이중 결제가 난다" in comments.written.last(), comments.written.last())
         post("/ade ${question().label} 1")
         track(2)
         assertEquals("MERGED null", state(task))
@@ -647,8 +647,8 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             if (isRefused) track()
             answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
             track(2)
-            assertTrue(state(task).startsWith("HELD lead-dev가 ${asked.label}에 받은 답과 다른 답을 적었습니다."), "$body: ${state(task)}")
-            assertTrue("lead-dev가 앞에서 쓴 답(" in comments.written.last(), "$body: ${comments.written.last()}")
+            assertTrue(state(task).startsWith("HELD lead-dev가 ${asked.label}에 기존 답변과 다른 답변을 작성했습니다."), "$body: ${state(task)}")
+            assertTrue("lead-dev가 이전에 작성한 답변(" in comments.written.last(), "$body: ${comments.written.last()}")
             answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
             track(2)
             assertEquals("MERGED null 2", "${state(task)} ${rows("select id from inquiry").size}", body)
@@ -714,7 +714,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         submitIssueRequests.execute()
         push(12, 3)
         track(2)
-        assertTrue("글로 한 답(환불이 두 번 나갑니다)은 아직 리뷰어가 읽지 않았습니다." in comments.written.last(), "${state(task)} ${comments.written.last()}")
+        assertTrue("직접 작성한 답변(환불이 두 번 나갑니다)은 아직 리뷰에 반영되지 않았습니다." in comments.written.last(), "${state(task)} ${comments.written.last()}")
     }
 
     // 리뷰어가 넘긴 PR에 답한 뒤 기준 branch의 CI를 기다린다.

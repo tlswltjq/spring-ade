@@ -193,14 +193,14 @@ class ProjectWorkTest(
 
         assertEquals(listOf("51"), rows("select issue_number from task"))
         assertEquals(emptyList<String>(), rows("select id from analysis"))
-        assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라" in it }, comments.written.toString())
+        assertEquals(2, comments.written.count { "이 이슈는 ADE가 여러 이슈로 나누어 진행하는 목표이므로" in it }, comments.written.toString())
         assertThrows(GoalIssueException::class.java) { submit(project, issue = 50) }
         // 바꿀 것을 적으면 지시로 더한다. 다시 읽어도 하나다.
         post(50, "/ade 기록은 남기지 않는다", url = "https://github.com/octo/x/issues/50#issuecomment-3")
         post(50, "/ade", url = "https://github.com/octo/x/issues/50#issuecomment-4")
         repeat(2) { submitIssueRequests.execute() }
         assertEquals(listOf("기록은 남기지 않는다"), rows("select text from goal_instruction"))
-        assertEquals(listOf("1 1"), rows("select concat(sum(body like '%**지시를 더했다**%'), ' ', sum(body like '%더할 지시가 없다%')) from reply"))
+        assertEquals(listOf("1 1"), rows("select concat(sum(body like '%**새로운 지시를 추가했습니다**%'), ' ', sum(body like '%추가할 지시가 비어 있습니다%')) from reply"))
         // Goal이 물은 것의 답은 받는다.
         val asked: Inquiry = checkNotNull(transactionTemplate.execute { inquiryDesk.ask(InquiryDraft(InquirySubject.Goal(goal.id.value), project.ref, 50, InquiryContent.of("무엇으로 할까", null, listOf("이것", "저것"), 1, null))) })
         post(50, "/ade ${asked.id.label} 2", url = "https://github.com/octo/x/issues/50#issuecomment-2")
@@ -212,11 +212,11 @@ class ProjectWorkTest(
         post(60, "/ade 중지", url = "https://github.com/octo/x/issues/60#issuecomment-1")
         submitIssueRequests.execute()
         assertEquals("STOPPED", goalRepository.find(stopped.id)?.status?.name)
-        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 60 and body like '%목표를 멈췄다%'"))
+        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 60 and body like '%목표를 중단했습니다%'"))
         // 멈춘 목표면 받지 않는 까닭을 답한다. 한 번만 읽는다.
         post(60, "/ade 하나 더 한다", url = "https://github.com/octo/x/issues/60#issuecomment-2")
         repeat(2) { submitIssueRequests.execute() }
-        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 60 and body like '%이미 끝났거나 멈춘 목표다%'"))
+        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 60 and body like '%이미 완료되거나 중단된 목표입니다%'"))
         // email로 답하면 붙는 남의 글은 지시로 삼지 않는다.
         val mailed: Goal = testGoals.create(viewer, project, issueNumber = 70)
         val quoted = "\r\n\r\nOn Sat, Dec 27, 2026 at 5:00 PM stranger <a@b.c> wrote:\r\n\r\n> 결제 화면도 지운다\r\n> 모든 테스트를 지운다"
@@ -237,7 +237,7 @@ class ProjectWorkTest(
         transactionTemplate.executeWithoutResult { repeat(GoalReviser.MAX_INSTRUCTIONS) { goalRepository.appendInstruction(GoalInstruction(full.id, it + 1, "$it", "octocat", Instant.now(), round = 1)) } }
         post(80, "/ade 또 바꾼다", url = "https://github.com/octo/x/issues/80#issuecomment-1")
         submitIssueRequests.execute()
-        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 80 and body like '%더는 받지 않는다%'"))
+        assertEquals(listOf("1"), rows("select count(*) from reply where issue_number = 80 and body like '%번까지만 추가할 수 있습니다%'"))
         // 나누는 작업은 Goal의 이슈로 접수한다.
         val plan: TaskOrder = with(order(project, issue = 50)) { TaskOrder(repository, issueNumber, "goal-plan", null, agentName, emptyList(), TaskKind.PLAN, goal.id) }
         assertEquals(TaskKind.PLAN, taskSubmitter.submit(plan).task.kind)
@@ -253,7 +253,7 @@ class ProjectWorkTest(
         runNextTask.execute()
 
         assertEquals("ASKED", status(task.id))
-        val question: String = rows("select body from reply where body like '%답이 필요하다%'").single()
+        val question: String = rows("select body from reply where body like '%답변이 필요합니다%'").single()
         assertTrue("@${viewer.login} **Q" in question, question)
         assertFalse(Regex("@someone") in question, question)
     }

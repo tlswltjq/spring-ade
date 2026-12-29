@@ -102,7 +102,7 @@ class AutoMergeWriter(
         )
     }
 
-    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, ${if (goalOnly) "목표의 PR만, " else ""}리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 사람이 볼 파일의 모양 ${protectedPaths.size}개" }
+    private fun describe(policy: AutoMergePolicy): String = with(policy) { "${version}번째, ${if (goalOnly) "목표의 PR만, " else ""}리뷰 $reviewer, $method, 파일 ${maxFiles}개, ${maxLines}줄, 보호 경로 ${protectedPaths.size}개" }
 
     private fun requireValid(policy: AutoMergePolicy) {
         if (policy.maxFiles !in 1..MAX_FILES || policy.maxLines !in 1..MAX_LINES) reject("최대 변경 파일 수는 1부터 ${MAX_FILES}, 최대 변경 줄 수는 1부터 ${MAX_LINES}까지 적을 수 있습니다.")

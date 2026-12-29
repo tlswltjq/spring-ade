@@ -84,7 +84,7 @@ class GoalPageTest(
     fun starts() {
         val page: Page = client.get(home)
         assertTrue(page.text.indexOf("무엇을 만들까요?") in 0 until page.text.indexOf("다음 단계"), page.text)
-        assertTrue("예상 비용 $30까지 씁니다." in page.text && "안전한 PR은 스스로 병합하고" in page.text, page.text)
+        assertTrue("예상 비용 $30까지 사용합니다." in page.text && "안전한 PR은 자동 병합하고" in page.text, page.text)
         assertFalse("공개 저장소라" in page.text || "id=\"goals\"" in page.html)
         val form = PageForm(page, "run")
         val instruction = "로그인 <b>실패</b>를 고친다\r\n이유를 보여 준다"
@@ -144,7 +144,7 @@ class GoalPageTest(
 
         // 백업에서 되살린 뒤에는 그전에 있던 프로젝트의 자동 병합을 켜지 않는다.
         jdbcClient.sql("delete from project_auto_merge").update()
-        client.get(home).line("안전한 PR은 스스로 병합하고")
+        client.get(home).line("안전한 PR은 자동 병합하고")
         jdbcClient.sql("insert into restoration (restored_at, settled_at) values (utc_timestamp(6) + interval 1 second, utc_timestamp(6))").update()
         try {
             client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
@@ -180,7 +180,7 @@ class GoalPageTest(
         assertTrue(page.lines.containsAll(listOf("이슈 4개 중 1개 완료", "$3.20 / 최대 $30.00").map { value -> page.lines.first { value in it } }), page.text)
         val rows: List<String> = page.lines.subList(page.lines.indexOf("이슈 상태 PR GitHub") + 1, page.lines.indexOf("완료 조건"))
         assertEquals(
-            listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 먼저 끝나야 할 이슈가 끝나지 않아 시작하지 않았습니다. 막힘"), rows,
+            listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 선행 이슈가 완료되지 않아 시작하지 않았습니다. 막힘"), rows,
         )
         assertEquals("/ui/tasks/$failed", page.href(failed))
         assertEquals("https://github.com/${project.repository.name}/pull/12", page.href("${second.taskId?.value}-pr"))
@@ -390,9 +390,9 @@ class GoalPageTest(
         val failed: String = projects.insertTask(project, "FAILED", issue = 101)
         jdbcClient.sql("update task set goal_id = ? where id = ?").params(goal.id.value, failed).update()
         goals.addIssue(goal, 101, taskId = failed)
-        assertTrue("목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다." in client.get("/ui/tasks/$failed").text)
+        assertTrue("목표가 진행 중이면 누르지 않아도 자동으로 다시 진행하거나 목표 화면에서 확인을 요청합니다." in client.get("/ui/tasks/$failed").text)
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
-        assertFalse("스스로 다시 하거나" in client.get("/ui/tasks/$failed").text)
+        assertFalse("자동으로 다시 진행하거나" in client.get("/ui/tasks/$failed").text)
     }
 
     @Test

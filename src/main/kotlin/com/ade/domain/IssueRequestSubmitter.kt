@@ -131,7 +131,7 @@ class IssueRequestSubmitter(
     private fun submitAnswer(repository: TargetRepository, comment: PostedComment, answer: InquiryRemark) {
         // 백업한 뒤에 이미 받아 이어 갔을 수 있다.
         if (comment.remark.isBefore(restorationRepository.findLast())) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, ANSWER_FORGOTTEN) }
-        answer.inquiry?.takeUnless { it.mayBeAnsweredBy(comment.remark.author.login) }?.let { return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, "${it.id.label}에는 최종 결정권자(`${it.decider}`)만 답할 수 있다.") } }
+        answer.inquiry?.takeUnless { it.mayBeAnsweredBy(comment.remark.author.login) }?.let { return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, "${it.id.label}에는 최종 결정권자(`${it.decider}`)만 답변할 수 있습니다.") } }
         if (!comment.remark.author.trusted) return record(repository, comment) { issueReporter.answerRefused(repository.ref, comment, NOT_TRUSTED) }
         when (answer) {
             is InquiryRemark.Answer -> try {
@@ -203,14 +203,14 @@ class IssueRequestSubmitter(
     private fun refuseLateStop(repository: TargetRepository, comment: PostedComment): String? {
         val refusal: String = goalCommander.ifAvailable?.refuseLateStop(repository.ref, comment.issueNumber, comment.remark) ?: return null
         val open: List<WorkOverlap> = workOverlaps.findOpen(repository.ref, comment.issueNumber)
-        return if (open.isEmpty()) refusal else "$refusal 이 이슈에 따로 맡긴 일은 멈추지 않았다: ${describe(open)}. 그만두려면 ${waysToStop(open)}."
+        return if (open.isEmpty()) refusal else "$refusal 이 이슈에 별도로 맡긴 작업은 계속 진행 중입니다: ${describe(open)}. 중단하려면 ${waysToStop(open)}."
     }
 
     private fun waysToStop(works: List<WorkOverlap>): String = works.map {
         when (it.kind) {
-            OverlapKind.PULL_REQUEST, OverlapKind.MERGED -> "PR은 GitHub에서 닫는다"
-            OverlapKind.TASK, OverlapKind.ANALYSIS -> "작업과 분석은 ADE의 화면에서 취소한다"
-            OverlapKind.PROPOSALS, OverlapKind.QUESTIONS -> "제안은 ADE의 화면에서 버린다"
+            OverlapKind.PULL_REQUEST, OverlapKind.MERGED -> "PR은 GitHub에서 닫아 주세요"
+            OverlapKind.TASK, OverlapKind.ANALYSIS -> "작업과 분석은 ADE 화면에서 취소해 주세요"
+            OverlapKind.PROPOSALS, OverlapKind.QUESTIONS -> "제안은 ADE 화면에서 제외해 주세요"
         }
     }.distinct().joinToString(", ")
 
@@ -228,7 +228,7 @@ class IssueRequestSubmitter(
         })
     } catch (e: WorkOverlapException) {
         if (!rechecked && recheckAll(e.overlaps)) startGoal(repository, comment, rechecked = true)
-        else "이 이슈에 이미 맡긴 일이 있다: ${describe(e.overlaps)}.${choiceOf(e.overlaps)} 그 일을 끝내거나 그만둔 뒤에 `/ade 목표`라고 새로 쓴다."
+        else "이 이슈에 이미 맡긴 작업이 있습니다: ${describe(e.overlaps)}.${choiceOf(e.overlaps)} 해당 작업을 완료하거나 중단한 뒤 `/ade 목표`라고 새로 작성해 주세요."
     } catch (_: GoalIssueException) {
         GOAL_ACTIVE
     }
@@ -255,7 +255,7 @@ class IssueRequestSubmitter(
             if (rechecked || !recheckAll(e.overlaps)) return refusalOf(e.overlaps)
             return submitTask(repository, comment, rechecked = true)
         } catch (_: InstructionTooLongException) {
-            return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지다. 긴 내용은 이슈에 적고 댓글은 짧게 쓴다."
+            return "지시는 ${TaskOrder.MAX_INSTRUCTION_LENGTH}자까지 작성할 수 있습니다. 긴 내용은 이슈에 적고 댓글은 짧게 작성해 주세요."
         } catch (_: FixInProgressException) {
             return FIXING
         } catch (_: DifferentInstructionException) {
@@ -289,30 +289,30 @@ class IssueRequestSubmitter(
 
     // 고치려던 것이면 PR에, 따로 맡기려던 것이면 다시 쓰는 법을 함께 알린다.
     private fun refusalOf(overlaps: List<WorkOverlap>): String {
-        val fix: String = if (overlaps.any { it.kind == OverlapKind.PULL_REQUEST }) " 그 PR을 고치려면 PR에 `/ade`로 시작하는 댓글을 쓴다." else ""
-        return "이 이슈에 이미 맡긴 일이 있다: ${describe(overlaps)}.$fix${choiceOf(overlaps)} 따로 맡기려면 첫 줄에 `/ade 별도 작업`만 쓰고 지시는 다음 줄부터 적어 새로 쓴다."
+        val fix: String = if (overlaps.any { it.kind == OverlapKind.PULL_REQUEST }) " 해당 PR을 수정하려면 PR에 `/ade`로 시작하는 댓글을 작성해 주세요." else ""
+        return "이 이슈에 이미 맡긴 작업이 있습니다: ${describe(overlaps)}.$fix${choiceOf(overlaps)} 별도 작업으로 맡기려면 첫 줄에 `/ade 별도 작업`만 적고 지시는 다음 줄부터 적은 댓글을 새로 작성해 주세요."
     }
 
-    private fun choiceOf(overlaps: List<WorkOverlap>): String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " 제안은 ADE의 화면에서 모두 맡기거나 버리면 더 막지 않는다." else ""
+    private fun choiceOf(overlaps: List<WorkOverlap>): String = if (overlaps.any { it.kind == OverlapKind.PROPOSALS }) " ADE 화면에서 제안을 모두 수락하거나 제외하면, 제안 때문에 새 작업이 막히지는 않습니다." else ""
 
     private fun describe(overlaps: List<WorkOverlap>): String = overlaps.joinToString {
         when (it.kind) {
             OverlapKind.PULL_REQUEST -> "열린 PR #${it.pullRequestNumber}"
             OverlapKind.MERGED -> "병합된 PR #${it.pullRequestNumber}"
-            OverlapKind.TASK -> "끝나지 않은 작업 `${it.id}`"
-            OverlapKind.ANALYSIS -> "하고 있는 분석 `${it.id}`"
-            OverlapKind.PROPOSALS -> "정하지 않은 제안이 있는 분석 `${it.id}`"
-            OverlapKind.QUESTIONS -> "답을 기다리는 분석 `${it.id}`"
+            OverlapKind.TASK -> "완료되지 않은 작업 `${it.id}`"
+            OverlapKind.ANALYSIS -> "진행 중인 분석 `${it.id}`"
+            OverlapKind.PROPOSALS -> "처리하지 않은 제안이 있는 분석 `${it.id}`"
+            OverlapKind.QUESTIONS -> "답변을 기다리는 분석 `${it.id}`"
         }
     }
 
     private fun refusalOf(problem: PriorTaskProblem, prior: String): String = when (problem) {
-        PriorTaskProblem.NOT_FOUND -> "먼저 끝나야 할 작업을 ${prior}에서 찾지 못했다. 그 이슈에 먼저 시킨 뒤에 새로 쓴다."
-        PriorTaskProblem.AMBIGUOUS -> "${prior}에 끝나지 않은 작업이 여럿이라 무엇을 기다릴지 알 수 없다. 이슈 대신 그 작업이 연 PR의 번호를 적어 새로 쓴다. 멈춘 작업뿐이면 ${prior}에 `/ade`를 다시 쓴 뒤에 시킨다."
-        PriorTaskProblem.GOAL -> "${prior}의 목표는 기다리게 할 수 없다. 목표가 나눈 이슈나 PR의 번호를 적어 새로 쓴다."
-        PriorTaskProblem.OUTSIDE -> "${prior}은 ADE가 연 PR이 아니라 기다리게 할 수 없다. 그 PR이 병합된 뒤에 순서를 빼고 새로 쓴다."
-        PriorTaskProblem.SAME_ISSUE -> "${prior}의 작업은 이 이슈를 맡은 작업이라 기다리게 할 수 없다. 순서를 빼거나 다른 번호를 적어 새로 쓴다."
-        PriorTaskProblem.CIRCULAR -> "${prior}의 작업이${if (',' in prior) " (모두 또는 일부가)" else ""} 이 이슈의 작업을 기다리고 있어, 맡으면 서로를 기다리게 된다. 순서를 빼고 새로 쓴다."
+        PriorTaskProblem.NOT_FOUND -> "${prior}에서 선행 작업을 찾지 못했습니다. 해당 이슈에 먼저 작업을 맡긴 뒤 댓글을 새로 작성해 주세요."
+        PriorTaskProblem.AMBIGUOUS -> "${prior}에 완료되지 않은 작업이 여러 개 있어 선행 작업을 정할 수 없습니다. 이슈 번호 대신 해당 작업의 PR 번호를 적어 새로 작성해 주세요. 중단된 작업만 있다면 ${prior}에 `/ade`를 다시 작성한 뒤 요청해 주세요."
+        PriorTaskProblem.GOAL -> "${prior}의 목표는 선행 작업으로 지정할 수 없습니다. 목표에서 생성한 이슈나 PR의 번호를 적어 새로 작성해 주세요."
+        PriorTaskProblem.OUTSIDE -> "ADE가 생성하지 않은 PR(${prior})은 선행 작업으로 지정할 수 없습니다. 해당 PR이 병합된 뒤 순서를 빼고 새로 작성해 주세요."
+        PriorTaskProblem.SAME_ISSUE -> "${prior}의 작업은 이 이슈의 작업이라 선행 작업으로 지정할 수 없습니다. 순서를 빼거나 다른 번호를 적어 새로 작성해 주세요."
+        PriorTaskProblem.CIRCULAR -> "${prior}의 작업이${if (',' in prior) " (모두 또는 일부가)" else ""} 이 이슈의 작업을 기다리고 있어, 접수하면 두 작업이 서로를 기다리게 됩니다. 순서를 빼고 새로 작성해 주세요."
     }
 
     // 맡지 못했으면 그 이유를 돌려준다. 댓글에 함께 적은 말은 넘기지 않는다. 분석은 시작할 때 이슈의 댓글을 모두 읽는다.
@@ -338,25 +338,25 @@ class IssueRequestSubmitter(
         // 조금 앞의 것부터 다시 읽는다. 이미 한 것은 주소로 가린다. 같은 때에 바뀐 댓글이 늦게 보여도 놓치지 않는다.
         private val OVERLAP: Duration = Duration.ofMinutes(1)
 
-        private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 하는 목표라, 작업이나 분석으로 따로 맡지 않는다. 목표의 지시를 바꾸려면 `/ade ` 뒤에 바꿀 것만 적고, 멈추려면 `/ade 중지`라고 쓴다. 나눈 이슈 하나에 시킬 것이면 그 이슈에 새로 쓴다."
-        private const val STOPPED = "목표를 멈췄다. 기다리거나 실행 중이던 작업을 취소한다. 병합한 것과 열린 PR은 그대로 둔다."
-        private const val IGNORED = "멈추라는 말 다음 줄에 적은 것은 지시로 받지 않았다."
-        private const val RESTARTABLE = "이 이슈는 닫지 않는다. 다시 하려면 이슈를 고치고 `/ade 목표`라고 새로 쓴다."
-        private const val GOAL_ACTIVE = "이미 하고 있는 목표다. 바꿀 것이 있으면 `/ade ` 뒤에 적는다."
-        private const val GOAL_ENDED = "끝났거나 멈춘 목표의 이슈다. ADE가 만든 이슈라 여기서는 다시 시작하지 않는다. 새 이슈에 적고 거기에 `/ade 목표`라고 쓴다."
-        private const val NO_GOALS = "이 서버는 목표를 맡지 않는다. GitHub App으로 연결한 서버(`ade.mode=app`)에서만 된다. 이슈 하나를 작업으로 맡기려면 `/ade`라고 쓴다."
-        private const val ANOTHER_ACTIVE = "이 이슈를 다른 지시로 맡은 작업이 진행 중이다. 끝난 뒤에 새로 시킨다."
-        private const val ANOTHER_ORDER = "이 이슈를 다른 순서로 맡은 작업이 진행 중이다. 끝나거나 취소한 뒤에 새로 시킨다."
-        private const val UNREAD_ORDER = "순서를 적은 것인지 알 수 없어 시작하지 않았다. 순서면 첫 줄에 `/ade #12, #13 뒤에`처럼 번호와 `뒤에`만 적고, 지시는 다음 줄부터 적어 새로 쓴다. 순서가 아니면 앞에 다른 말을 둔다. 예: `/ade 지시: #12 뒤에 있는 버튼을 지운다`"
-        private const val TOO_MANY_PRIORS = "먼저 끝나야 할 이슈나 PR은 ${TaskOrder.MAX_PRIORS}개까지 적는다. 번호를 줄여 새로 쓴다."
-        private const val FIXING = "이 이슈로 연 PR을 고치는 중이다. 그 PR에 시킬 것이면 PR에 댓글을 쓰고, 새 작업을 맡기려면 끝난 뒤에 첫 줄에 `/ade 별도 작업`만 적어 새로 쓴다."
-        private const val FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 한 일인지 알 수 없다. 이 이슈로 연 PR이나 분석이 없으면 새로 시킨다."
-        private const val ANSWER_FORGOTTEN = "그 뒤에 서버의 기록을 백업에서 되살려, 이미 받은 답인지 알 수 없다. 질문이 아직 열려 있으면 새로 답한다."
-        private const val NOT_TRUSTED = "최종 결정권자지만 이 저장소에 권한이 없어 답을 받지 않는다. 저장소의 주인이 협력자(collaborator)로 더한 뒤에 새로 답하거나, ADE의 화면에서 답한다."
-        private const val UNFIT_AGENT = "기본 에이전트가 코드를 고치는 일을 맡지 않는다. 하는 일이 다르거나 코드를 고칠 도구가 없다. 기본 에이전트를 바꾸거나 도구를 더한 뒤에 새로 시킨다."
-        private const val NO_AGENT = "맡을 기본 에이전트가 서버에 등록되어 있지 않다. 등록한 뒤에 새로 시킨다."
-        private const val ANOTHER_ANALYST = "이 이슈를 다른 에이전트가 분석하는 중이다. 끝난 뒤에 새로 시킨다."
-        private const val NO_ANALYST = "분석을 맡을 에이전트가 없다. 분석하는 에이전트를 등록하고, 서버의 설정 `ade.default-analyst`에 그 이름을 적은 뒤에 새로 시킨다."
+        private const val GOAL_ISSUE = "이 이슈는 ADE가 여러 이슈로 나누어 진행하는 목표이므로, 별도의 작업이나 분석으로 접수하지 않습니다. 목표의 지시를 변경하려면 `/ade ` 뒤에 변경할 내용만 적고, 중단하려면 `/ade 중지`라고 작성해 주세요. 나눈 이슈 중 하나에 요청할 내용은 해당 이슈에 작성해 주세요."
+        private const val STOPPED = "목표를 중단했습니다. 대기 중이거나 실행 중인 작업은 취소합니다. 이미 병합한 변경과 열려 있는 PR은 그대로 유지합니다."
+        private const val IGNORED = "중지 요청 아래에 적은 내용은 새로운 지시로 처리하지 않았습니다."
+        private const val RESTARTABLE = "이 이슈는 닫지 않습니다. 다시 시작하려면 이슈를 수정하고 `/ade 목표`라고 새로 작성해 주세요."
+        private const val GOAL_ACTIVE = "이미 진행 중인 목표입니다. 변경할 내용이 있으면 `/ade ` 뒤에 적어 주세요."
+        private const val GOAL_ENDED = "완료되거나 중단된 목표의 이슈입니다. ADE가 생성한 이슈에서는 목표를 다시 시작할 수 없습니다. 새 이슈를 작성하고 그 이슈에 `/ade 목표`라고 작성해 주세요."
+        private const val NO_GOALS = "이 서버에서는 목표 기능을 사용할 수 없습니다. GitHub App으로 연결한 서버(`ade.mode=app`)에서만 지원합니다. 이슈 하나를 작업으로 맡기려면 `/ade`라고 작성해 주세요."
+        private const val ANOTHER_ACTIVE = "이 이슈에서 다른 지시로 접수한 작업이 진행 중입니다. 완료된 뒤 새로 요청해 주세요."
+        private const val ANOTHER_ORDER = "이 이슈에서 다른 순서로 접수한 작업이 진행 중입니다. 완료하거나 취소한 뒤 새로 요청해 주세요."
+        private const val UNREAD_ORDER = "작업 순서를 지정한 것인지 확인할 수 없어 시작하지 않았습니다. 순서를 지정하려면 첫 줄에 `/ade #12, #13 뒤에`처럼 번호와 `뒤에`만 적고, 지시는 다음 줄부터 작성해 주세요. 순서가 아니라면 번호 앞에 다른 내용을 적어 주세요. 예: `/ade 지시: #12 뒤에 있는 버튼을 삭제해 줘`"
+        private const val TOO_MANY_PRIORS = "선행 이슈나 PR은 ${TaskOrder.MAX_PRIORS}개까지 지정할 수 있습니다. 번호를 줄여 새로 작성해 주세요."
+        private const val FIXING = "이 이슈의 PR을 수정하고 있습니다. 해당 PR에 요청할 내용은 PR에 댓글로 작성해 주세요. 새 작업을 맡기려면 수정이 끝난 뒤 첫 줄에 `/ade 별도 작업`만 적은 댓글을 새로 작성해 주세요."
+        private const val FORGOTTEN = "이후 서버를 백업에서 복구해 이미 처리한 작업인지 확인할 수 없습니다. 이 이슈의 PR이나 분석 결과가 없다면 새로 요청해 주세요."
+        private const val ANSWER_FORGOTTEN = "이후 서버를 백업에서 복구해 이미 반영한 답변인지 확인할 수 없습니다. 질문이 아직 대기 중이면 새로 답변해 주세요."
+        private const val NOT_TRUSTED = "최종 결정권자로 지정되어 있지만 이 저장소에 권한이 없어 답변을 반영할 수 없습니다. 저장소 소유자가 협력자(collaborator)로 추가한 뒤 새로 답변하거나, ADE 화면에서 답변해 주세요."
+        private const val UNFIT_AGENT = "기본 에이전트가 코드를 수정할 수 없습니다. 에이전트의 역할이 다르거나 코드 수정 도구가 없습니다. 기본 에이전트를 변경하거나 도구를 추가한 뒤 새로 요청해 주세요."
+        private const val NO_AGENT = "작업을 실행할 기본 에이전트가 서버에 등록되어 있지 않습니다. 에이전트를 등록한 뒤 새로 요청해 주세요."
+        private const val ANOTHER_ANALYST = "다른 에이전트가 이 이슈를 분석하고 있습니다. 완료된 뒤 새로 요청해 주세요."
+        private const val NO_ANALYST = "분석을 실행할 에이전트가 없습니다. 분석 에이전트를 등록하고 서버 설정 `ade.default-analyst`에 이름을 지정한 뒤 새로 요청해 주세요."
     }
 }
 

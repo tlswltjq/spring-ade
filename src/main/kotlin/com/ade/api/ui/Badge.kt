@@ -69,7 +69,7 @@ val Task.shownScope: String?
     get() = when (kind) {
         TaskKind.CHANGE -> scope
         TaskKind.PLAN -> "계획"
-        TaskKind.REVIEW -> "밖에서 연 PR"
+        TaskKind.REVIEW -> "외부 PR"
     }
 
 class PullRequestLink(

@@ -43,7 +43,7 @@ class OutsidePullRequestMerger(
         val decider: String = deciderOf(this)
         val problems: List<RuleProblem> = outsideChanges.findRuleProblems(this)
         val reason: String? = listOfNotNull(asking.reason, asking.heldReason).joinToString(" ").ifEmpty { null }
-        val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 병합할지 PR에서 물었습니다."
+        val status = "${reason ?: problems.describe()} 최종 결정권자(`$decider`)에게 PR에서 병합 승인을 요청했습니다."
         val open: Inquiry? = question?.takeIf { it.isOpen && !asking.isNew && it.decider.equals(decider, ignoreCase = true) }
         val isAsked: Boolean = open != null && (last?.policyVersion == policy.version || (open.told.containsAll(problems.flatMap { it.keys }) && (asking.reason == null || open.content.background?.startsWith(asking.reason) == true)))
         val told: Set<String> = problems.flatMap { it.keys }.toSet() + (asking.held + asking.shown).map { it.reviewKey } + asking.refusals.map { it.key } + listOfNotNull(FINAL.takeIf { asking.isFinal }, WITHOUT_CI.takeIf { pullRequest.ciStatus == null })
@@ -55,9 +55,9 @@ class OutsidePullRequestMerger(
 
     // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
     fun findNews(candidate: MergeCandidate, decision: Inquiry): String? {
-        if (candidate.pullRequest.ciStatus == null && WITHOUT_CI !in decision.told) return "${decision.id.label}의 답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다."
+        if (candidate.pullRequest.ciStatus == null && WITHOUT_CI !in decision.told) return "${decision.id.label}의 답변 이후 올라온 커밋에는 실행된 CI가 없습니다."
         val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { decision.told.containsAll(it.keys) }
-        return if (problems.isEmpty()) null else "${decision.id.label}의 답을 받은 뒤에 규칙에 새로 걸렸습니다. ${problems.describe()}"
+        return if (problems.isEmpty()) null else "${decision.id.label}의 답변 이후 자동 병합 규칙을 벗어난 항목이 새로 확인됐습니다. ${problems.describe()}"
     }
 
     // 답한 뒤에 달리는 다른 사람의 의견을 기다리지 않는다고 알리고 받은 답인지.

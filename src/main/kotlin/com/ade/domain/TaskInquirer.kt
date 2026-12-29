@@ -38,13 +38,13 @@ class TaskInquirer(
         val draft = InquiryDraft(InquirySubject.OfTask(task.id), task.repository, number, question.content, attempt.id)
         transactionTemplate.executeWithoutResult {
             if (inquiryRepository.countAsked(task.id) >= policy.maxQuestions) {
-                val reason = "사람에게 물을 수 있는 횟수(${policy.maxQuestions}번)를 다 썼는데 정하지 못한 것이 남았습니다. 이슈에 답을 적고 다시 맡겨 주세요. 남은 질문: ${question.content.question}"
+                val reason = "확인을 요청할 수 있는 횟수(${policy.maxQuestions}번)를 모두 사용했지만 결정이 필요한 사항이 남아 있습니다. 이슈에 답변을 작성하고 작업을 다시 맡겨 주세요. 남은 질문: ${question.content.question}"
                 taskAttemptRepository.reject(attempt.id, reason)
                 taskMover.move(task, TaskStatus.FAILED, TaskFailure(FailureCause.QUESTIONS, reason))
             } else if (taskMover.move(task, TaskStatus.ASKED).status == TaskStatus.ASKED) {
                 val inquiry: Inquiry = inquiryDesk.ask(draft)
                 // 답이 오면 이 결과를 push하지 않고 agent를 다시 실행한다.
-                taskAttemptRepository.reject(attempt.id, "사람에게 물었습니다(${inquiry.id.label}).")
+                taskAttemptRepository.reject(attempt.id, "답변을 요청했습니다(${inquiry.id.label}).")
                 log.info("사람에게 물었다: task={}, inquiry={}", task.id.value, inquiry.id.value)
             }
         }

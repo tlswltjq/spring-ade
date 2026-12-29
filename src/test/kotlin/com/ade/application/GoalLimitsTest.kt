@@ -199,14 +199,14 @@ class GoalLimitsTest(
     fun asksWhenMergeNeedsMoney() {
         begin(null)
         openPullRequest(101)
-        merging(101, "WAITING", "이 PR이 속한 목표에 리뷰할 금액이 남지 않았습니다.")
+        merging(101, "WAITING", "이 PR이 속한 목표의 남은 예산이 부족해 리뷰할 수 없습니다.")
         fakes.spentUsd = BigDecimal(31)
         advance()
         assertEquals("LIMITED 1", describe())
         assertEquals(GoalObstacle.BUDGET.question, openQuestion())
 
         // 상한에 닿은 뒤에는 병합도 기다린다. 밤새 답하지 않아도 다른 것을 묻지 않는다.
-        merging(101, "WAITING", "이 PR이 속한 목표가 상한에 닿아 더 할지 답을 기다립니다.", since = "4 hour")
+        merging(101, "WAITING", "이 PR이 속한 목표가 상한에 도달해 계속 진행할지 답변을 기다립니다.", since = "4 hour")
         advance()
         // 그사이 사람이 댓글로 시킨 것을 하고 있어도 질문과 답이 사라지지 않는다.
         jdbcClient.sql("update task set status = 'RUNNING' where issue_number = 101").update()
@@ -247,7 +247,7 @@ class GoalLimitsTest(
         openPullRequest(101)
         openPullRequest(102)
         merging(101, "ACTIVE", "CI가 끝나기를 기다립니다.")
-        merging(102, "WAITING", "앞의 PR이 병합되기를 기다립니다.", since = "4 hour")
+        merging(102, "WAITING", "먼저 병합할 PR을 기다립니다.", since = "4 hour")
         advance()
         merge(101)
         advance()
@@ -307,7 +307,7 @@ class GoalLimitsTest(
         testGoals.choose(goal, GoalObstacle.FINISH, "CI는 내가 고친다")
         advance()
         assertEquals("DONE 2", describe())
-        assertEquals("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 사람이 끝난 것으로 정했습니다. 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", read().note)
+        assertEquals("기준 브랜치의 CI가 통과했는지 확인하지 못했지만, 담당자가 완료로 처리했습니다. 답변에 추가로 적은 내용은 반영하지 않았습니다. 더 진행할 작업이 있으면 새 지시로 맡겨 주세요.", read().note)
     }
 
     @Test
@@ -318,7 +318,7 @@ class GoalLimitsTest(
         advance()
         testGoals.choose(goal, GoalObstacle.STOP, "이미 연 PR은 병합한다")
         advance()
-        assertEquals("STOPPED 1 답에 덧붙인 말은 따르지 않았습니다. 더 할 것이 있으면 새 지시로 맡깁니다.", "${describe()} ${read().note}")
+        assertEquals("STOPPED 1 답변에 추가로 적은 내용은 반영하지 않았습니다. 더 진행할 작업이 있으면 새 지시로 맡겨 주세요.", "${describe()} ${read().note}")
         assertEquals("여기서 멈춘다\n덧붙인 말: 이미 연 PR은 병합한다", questions.findAll(goal.id).last().answer)
     }
 

@@ -81,7 +81,7 @@ class EndToEndTest(
         val pullRequest: JsonNode = gitHub.pullRequests.single()
         assertEquals("$branch -> develop", "${pullRequest["head"].asString()} -> ${pullRequest["base"].asString()}")
         val body: String = pullRequest["body"].asString()
-        listOf("이슈 #12", "- `.`에서 `ls fake-*.txt`", "입력 200, 출력 40", "fake-claude.txt를 고쳤다").forEach {
+        listOf("이슈 #12", "- `.`: `ls fake-*.txt`", "입력 200, 출력 40", "fake-claude.txt를 고쳤다").forEach {
             assertTrue(it in body, "$it\n$body")
         }
 
@@ -113,7 +113,7 @@ class EndToEndTest(
         assertEquals("build PUSHED", task["fixes"].single().let { "${it["failedJobs"].asString()} ${it["result"].asString()}" })
         assertEquals(1, gitHub.pullRequests.size)
         assertEquals(
-            listOf("CI 실패를 고친다 (이슈 #18)|spring-ade", "이슈 #18|spring-ade"),
+            listOf("CI 실패 수정 (이슈 #18)|spring-ade", "이슈 #18|spring-ade"),
             subjects("develop..ade/task-$id"),
         )
         assertEquals("0", task["pullRequest"]["personCommits"].toString())
@@ -132,7 +132,7 @@ class EndToEndTest(
         val task: JsonNode = waitFor("/tasks/$id") { it["fixes"].any { fix -> fix["result"].asString("") == "PUSHED" } && gitHub.comments[number]?.size == 2 }
 
         assertEquals("REVIEW ${FakeGitHub.PR_URL}/$number#issuecomment-0 octo", task["fixes"].single().let { "${it["kind"].asString()} ${it["requestUrl"].asString()} ${it["requestedBy"].asString()}" })
-        assertEquals(listOf("댓글로 시킨 것을 고친다 (이슈 #19)|spring-ade", "이슈 #19|spring-ade"), subjects("develop..ade/task-$id"))
+        assertEquals(listOf("댓글 요청 사항 반영 (이슈 #19)|spring-ade", "이슈 #19|spring-ade"), subjects("develop..ade/task-$id"))
         assertTrue("fake-claude.txt를 고쳤다" in gitHub.comments.getValue(number).last(), gitHub.comments.toString())
     }
 
@@ -158,7 +158,7 @@ class EndToEndTest(
         assertEquals("PR_OPENED 0", "${task["status"].asString()} ${task["pullRequest"]["personCommits"]}", task.toString())
         assertEquals(lines.toSet(), git.run(origin, "show", "ade/task-$second:fake-claude.txt").trim().lines().toSet())
         assertEquals(
-            listOf("기준 브랜치(develop)를 합치고 댓글로 시킨 것을 고친다 (이슈 #28)|spring-ade", "이슈 #28|spring-ade"),
+            listOf("기준 브랜치(develop) 병합 및 댓글 요청 사항 반영 (이슈 #28)|spring-ade", "이슈 #28|spring-ade"),
             subjects("develop..ade/task-$second"),
         )
         assertEquals(git.run(origin, "rev-parse", "develop"), git.run(origin, "rev-parse", "ade/task-$second^2"))
@@ -179,7 +179,7 @@ class EndToEndTest(
         val id: String = jdbcClient.sql("select id from task where issue_number = 24").query(String::class.java).single().orEmpty()
         assertEquals("PR_OPENED 이름을 줄인다", get("/tasks/$id").let { "${it["status"].asString()} ${it["instruction"].asString()}" })
         val (accepted: String, opened: String) = gitHub.comments.getValue(24).drop(1)
-        assertTrue("맡았다" in accepted && id in accepted, accepted)
+        assertTrue("접수했습니다" in accepted && id in accepted, accepted)
         assertTrue(FakeGitHub.PR_URL in opened, opened)
         assertTrue("이미 되어 있어 바꿀 것이 없다" in gitHub.comments.getValue(25).last(), gitHub.comments.toString())
     }
@@ -257,7 +257,7 @@ class EndToEndTest(
         val claimed: JsonNode = runToEnd(issue = 29)
         val noChange: JsonNode = claimed["noChange"]
         assertEquals("UNCONFIRMED [\"README.md:1 있다\"]", "${noChange["result"].asString()} ${noChange["evidence"]}", claimed.toString())
-        assertTrue("뺐습니다: none.md:1 있다" in noChange["note"].asString(), claimed.toString())
+        assertTrue("제외했습니다: none.md:1 있다" in noChange["note"].asString(), claimed.toString())
         assertEquals("ls fake-*.txt", claimed["attempts"][0]["checks"].single()["command"].asString(), claimed.toString())
     }
 

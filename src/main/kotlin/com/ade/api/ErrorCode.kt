@@ -179,8 +179,8 @@ enum class ErrorCode(
     SUBMISSION_KEY_REUSED("ADE-071", HttpStatus.CONFLICT, "같은 Idempotency-Key로 다른 내용을 이미 접수했습니다. 새 요청이면 새 값을 적어 주세요."),
     ISSUES_UNREADABLE("ADE-072", HttpStatus.UNPROCESSABLE_CONTENT, "GitHub에서 이슈를 읽을 수 없습니다. App의 권한과 저장소가 이슈를 쓰는지 확인해 주세요."),
     INVALID_PROJECT_WORK("ADE-073", HttpStatus.BAD_REQUEST, "issueNumber는 1 이상의 정수, scope는 영문 소문자·숫자·-로 50자까지, instruction은 4000자까지, afterTaskId는 작업의 id 50개까지여야 합니다."),
-    FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 그 PR에 시킬 것이면 PR에 /ade로 시작하는 댓글을 쓰고, 새 작업이면 끝난 뒤에 다시 맡겨 주세요."),
-    PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "먼저 끝나야 할 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
+    FIX_IN_PROGRESS("ADE-074", HttpStatus.CONFLICT, "같은 범위의 작업이 이미 연 PR을 고치는 중입니다. 해당 PR에 요청할 내용이면 PR에 /ade로 시작하는 댓글을 작성하고, 새 작업이면 수정이 끝난 뒤에 다시 맡겨 주세요."),
+    PRIOR_TASK_CIRCULAR("ADE-075", HttpStatus.CONFLICT, "선행 작업이 이 이슈의 작업을 기다리고 있어 서로를 기다리게 됩니다. 순서를 빼고 다시 맡겨 주세요."),
 
     INVALID_INQUIRY_ANSWER("ADE-076", HttpStatus.BAD_REQUEST, "option에 선택지의 번호를, text에 답을 적어야 합니다. 둘 다 적으면 text는 고른 선택지에 덧붙인 조건이고, 합쳐서 2000자까지입니다."),
     INQUIRY_NOT_FOUND("ADE-077", HttpStatus.NOT_FOUND, "질문이 없습니다."),

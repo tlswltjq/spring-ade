@@ -125,7 +125,7 @@ class AnalysisPageTest(
         listOf("analyst", "another").forEach { registerAgent.execute(testAnalyst(name = it)) }
         // 등록한 뒤에 자원의 예산(100달러)이 한 번 실행할 만큼도 안 되게 됐다.
         jdbcClient.sql("update agent_version set budget_usd = 90 where agent_name = 'analyst'").update()
-        assertTrue("기본 분석 에이전트(analyst)가 쓸 자원의 예산이 모자라 이슈의 /ade 분석 댓글로 시킨 것은 실행할 수 없습니다." in empty("에이전트 보기 /ui/agents"))
+        assertTrue("기본 분석 에이전트(analyst)가 쓸 자원의 예산이 모자라 이슈의 /ade 분석 댓글로 요청한 작업은 실행할 수 없습니다." in empty("에이전트 보기 /ui/agents"))
         jdbcClient.sql("delete from agent_version where agent_name = 'analyst'").update()
         assertTrue("기본 분석 에이전트(analyst)를 등록하지 않아 이슈의 /ade 분석 댓글은 맡을 수 없습니다." in empty("에이전트 추가 /ui/agents/new"))
         agentResources.without("anthropic-key") {

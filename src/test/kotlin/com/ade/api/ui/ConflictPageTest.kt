@@ -165,7 +165,7 @@ class ConflictPageTest(
         assertFalse("main 쪽 남기기" in working.text)
 
         jdbcClient.sql("update task set status = 'FAILED', failure_reason = '표시가 남았습니다.\n상세'").update()
-        assertTrue("ADE가 마지막으로 한 일(충돌 풀기)이 실패했습니다: 표시가 남았습니다." in client.get("/ui/tasks/tsk_1/conflict").lines)
+        assertTrue("ADE가 마지막으로 한 일(충돌 해결)이 실패했습니다: 표시가 남았습니다." in client.get("/ui/tasks/tsk_1/conflict").lines)
 
         jdbcClient.sql("update pull_request set conflicted = false").update()
         val solved: Page = client.get("/ui/tasks/tsk_1/conflict")

@@ -213,7 +213,7 @@ class FixPullRequestTest(
         assertEquals("NO_CHANGES", detail().fixes.single().result?.name)
         // 이유를 PR에서 볼 수 있게 한다.
         track()
-        assertTrue("CI 실패(build)를 보았고, 파일은 고치지 않았다." in comments.written.single(), comments.written.toString())
+        assertTrue("CI 실패(build)를 확인했습니다. 코드는 변경하지 않았습니다." in comments.written.single(), comments.written.toString())
 
         ciRuns.status = { CiStatus.PASSED }
         track()
@@ -240,7 +240,7 @@ class FixPullRequestTest(
 
         val dropped: TaskDetail = detail("tsk_2")
         assertEquals("PR_OPENED 1 DROPPED", "${state("tsk_2")} ${dropped.fixes.single().result}")
-        assertEquals("CANCELED PR이 끝나 고치지 않았습니다.", dropped.history.attempts.last().let { "${it.status} ${it.failureReason}" })
+        assertEquals("CANCELED PR이 이미 병합되거나 닫혀 수정하지 않았습니다.", dropped.history.attempts.last().let { "${it.status} ${it.failureReason}" })
         assertEquals(listOf("tsk_1", "tsk_2"), agentRunner.ran)
     }
 
@@ -362,7 +362,7 @@ class FixPullRequestTest(
         cancelTask.execute(TaskId("tsk_1"))
         track()
         assertEquals("CANCELED 1", state())
-        assertTrue(comments.written.single().let { "[댓글](url-1)로 시킨 것을 취소했다" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { "[댓글](url-1)로 요청한 작업을 처리하던 중 취소했습니다" in it }, comments.written.toString())
 
         write("/ade 다시 해 줘", minute = 2)
         touch()
@@ -373,7 +373,7 @@ class FixPullRequestTest(
         fix()
         track()
         assertEquals("CANCELED 2", state())
-        assertTrue("[댓글](url-2)로 시킨 것을 취소했다" in comments.written.last(), comments.written.toString())
+        assertTrue("[댓글](url-2)로 요청한 작업을 처리하던 중 취소했습니다" in comments.written.last(), comments.written.toString())
         assertEquals(2, comments.written.size)
     }
 
@@ -414,7 +414,7 @@ class FixPullRequestTest(
         assertEquals(listOf("c1"), workspaceManager.startedFrom)
         listOf("`auth/Login.kt` 12번째 줄에 단 댓글", "+val veryLongName = 1", "이름이 길다", "/ade 이름을 줄여 줘").forEach { assertTrue(it in prompt, prompt) }
         assertFalse("다른 사람의 말" in prompt)
-        assertTrue(comments.written.single().let { it.startsWith("<!-- ade:cmt_") && "[댓글](url-3)로 시킨 것을 고쳐서" in it && "이름을 줄였다" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { it.startsWith("<!-- ade:cmt_") && "[댓글](url-3)로 요청한 작업을 처리하고 커밋을 추가했습니다" in it && "이름을 줄였다" in it }, comments.written.toString())
         assertEquals(1.0, fixes("PUSHED", "REVIEW") - pushed)
 
         // 같은 댓글을 다시 하지 않고, 답도 다시 달지 않는다.
@@ -460,8 +460,8 @@ class FixPullRequestTest(
         }
         fix()
         assertEquals("QUEUED 1", state())
-        assertTrue("# 함께 할 일: 기준 branch와의 충돌 풀기" in prompts.single() && "Merge conflict in README.md" in prompts.single(), prompts.single())
-        assertTrue("충돌한 곳의 표시가 남아 있습니다: README.md" in detail().history.attempts.last().failureReason.orEmpty())
+        assertTrue("# 함께 할 일: 기준 branch와의 충돌" in prompts.single() && "Merge conflict in README.md" in prompts.single(), prompts.single())
+        assertTrue("충돌 표시가 남아 있는 파일: README.md" in detail().history.attempts.last().failureReason.orEmpty())
 
         workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
         workspaceManager.push = { true }
@@ -469,7 +469,7 @@ class FixPullRequestTest(
         runNextTask.execute()
         track()
         assertEquals("PR_OPENED 1 PUSHED", "${state()} ${detail().fixes.single().result}")
-        assertTrue("# 먼저 볼 것: 지난번에 통과하지 못한 검증" in prompts.last() && "표시가 남아 있습니다: README.md" in prompts.last(), prompts.last())
+        assertTrue("# 먼저 볼 것: 지난번에 통과하지 못한 검증" in prompts.last() && "충돌 표시가 남아 있는 파일: README.md" in prompts.last(), prompts.last())
         assertEquals(listOf("tsk_1"), workspaceManager.keptChanges)
         assertTrue("둘 다 남겼다" in comments.written.single(), comments.written.toString())
     }
@@ -568,7 +568,7 @@ class FixPullRequestTest(
         repeat(2) { runNextTask.execute() }
         track()
         assertEquals("FAILED 1", state())
-        assertTrue(comments.written.single().let { "고치지 못했다" in it && "exit 1" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { "처리하지 못했습니다" in it && "exit 1" in it }, comments.written.toString())
 
         // 새로 시킨 일은 다시 세므로 한 번 실패해도 이어서 고친다. 앞의 일을 하다 고친 것은 이어받지 않는다.
         workspaceManager.keptChanges.clear()
@@ -675,7 +675,7 @@ class FixPullRequestTest(
         assertFalse(runNextTask.execute())
         track()
         assertEquals("FAILED 2", state())
-        assertTrue(comments.written.single().let { "고치지 못했다" in it && "상한 5달러 가운데 4.70달러를 썼습니다" in it }, comments.written.toString())
+        assertTrue(comments.written.single().let { "수정하지 못했습니다" in it && "상한 5달러 가운데 4.70달러를 썼습니다" in it }, comments.written.toString())
 
         write("/ade", minute = 1)
         touch()

@@ -102,7 +102,7 @@ fun defaultProblemOf(readiness: WorkReadiness): String? {
         AgentWork.ANALYSIS -> "/ade 분석"
     }
     val result: String = when (readiness.defaultProblem) {
-        DefaultAgentProblem.NO_RESOURCE, DefaultAgentProblem.RESOURCE_OVER -> "댓글로 시킨 것은 실행할 수 없습니다."
+        DefaultAgentProblem.NO_RESOURCE, DefaultAgentProblem.RESOURCE_OVER -> "댓글로 요청한 작업은 실행할 수 없습니다."
         else -> "댓글은 맡을 수 없습니다."
     }
     return defaultCauseOf(readiness)?.let { "$it 이슈의 $command $result" }

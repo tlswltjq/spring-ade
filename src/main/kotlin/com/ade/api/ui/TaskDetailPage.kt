@@ -196,8 +196,8 @@ class NowDetail(
                 Turn.BLOCKS -> ofBlocking(detail, cause, pullRequest)
                 Turn.CONFIRM -> ofUnchanged(detail, if (detail.turn.writable) "아래의 근거를 보고 맞으면 '완료로 처리'를 눌러 주세요. 아니면 ${if (task.scope == null) "이슈에 /ade로 다시 맡기거나 " else ""}기다리는 작업을 취소해 주세요." else "${detail.hold?.cause.orEmpty()} 지금은 완료로 처리할 수 없습니다. 기다리는 작업은 취소할 수 있습니다.")
                 Turn.GOAL ->
-                    if (task.status == TaskStatus.QUEUED) NowDetail("앞의 작업이 멈췄습니다", "plain", next = "목표가 그 작업을 다시 시키거나 목표의 화면에서 묻습니다.", prior = detail.wait?.stoppedBy?.firstOrNull()?.task?.id?.value)
-                    else ofFailed(detail, cause, pullRequest, "목표가 진행 중이면 누르지 않아도 스스로 다시 하거나 목표의 화면에서 묻습니다.")
+                    if (task.status == TaskStatus.QUEUED) NowDetail("선행 작업이 멈췄습니다", "plain", next = "목표에서 해당 작업을 다시 진행하거나 목표 화면에서 확인을 요청합니다.", prior = detail.wait?.stoppedBy?.firstOrNull()?.task?.id?.value)
+                    else ofFailed(detail, cause, pullRequest, "목표가 진행 중이면 누르지 않아도 자동으로 다시 진행하거나 목표 화면에서 확인을 요청합니다.")
                 Turn.WORK -> when {
                     task.status == TaskStatus.PUSHED -> NowDetail("PR을 여는 중입니다", "running", next = "변경은 푸시했습니다.")
                     task.cancelRequested -> NowDetail("작업을 멈추고 있습니다", "plain", next = "하던 것이 멈추면 '취소됨'으로 끝납니다.")
@@ -220,7 +220,7 @@ class NowDetail(
                 Turn.CHECK -> NowDetail("PR을 리뷰할 때를 기다립니다", "running", reasons, "지금 할 일은 없습니다.")
                 Turn.AUTHOR -> NowDetail("PR을 올린 쪽을 기다립니다", "plain", reasons, "ADE는 이 PR의 코드를 고치지 않습니다. 지금 할 일은 없습니다.", pullRequest?.link)
                 Turn.HELD -> NowDetail("이 PR을 어떻게 할지 정해 주세요", "review", reasons, "다시 보게 하려면 PR에 /ade로 시작하는 댓글을 써 주세요.", pullRequest?.link)
-                Turn.ENDED -> NowDetail("이 프로젝트에서는 밖에서 연 PR을 맡지 않습니다", "plain", next = "맡기려면 프로젝트의 '자동 병합'에서 바꿔 주세요.").takeIf { detail.end == null }
+                Turn.ENDED -> NowDetail("이 프로젝트에서는 외부 PR을 맡지 않습니다", "plain", next = "맡기려면 프로젝트의 '자동 병합'에서 바꿔 주세요.").takeIf { detail.end == null }
                 else -> null
             }
         }
@@ -241,10 +241,10 @@ class NowDetail(
         private fun ofUnchanged(detail: TaskDetail, next: String?): NowDetail {
             val task: Task = detail.history.task
             val title: String = if (task.kind == TaskKind.PLAN) "목표에 남은 일을 살펴보고 끝났습니다" else when (task.noChange?.result) {
-                NoChangeResult.UNCONFIRMED -> "바꾼 것 없이 끝났고, 바꿀 것이 없었는지는 확인하지 못했습니다"
-                NoChangeResult.UNCHECKED -> "에이전트가 이미 되어 있다고 보아 PR 없이 끝났습니다"
-                NoChangeResult.EXPLAINED -> "바꾼 것 없이 글로 답하고 끝났습니다"
-                NoChangeResult.CONFIRMED, NoChangeResult.ACCEPTED, null -> "바꿀 것이 없어 PR 없이 끝났습니다"
+                NoChangeResult.UNCONFIRMED -> "코드 변경 없이 끝났지만, 정말 변경할 내용이 없는지 확인하지 못했습니다"
+                NoChangeResult.UNCHECKED -> "이미 구현되어 있다고 판단해 PR 없이 끝났습니다"
+                NoChangeResult.EXPLAINED -> "코드 변경 없이 답변만 작성하고 끝났습니다"
+                NoChangeResult.CONFIRMED, NoChangeResult.ACCEPTED, null -> "변경할 내용이 없어 PR 없이 끝났습니다"
             }
             return NowDetail(title, if (detail.turn.turn == Turn.CONFIRM || task.noChange?.result == NoChangeResult.UNCONFIRMED) "warning" else "plain", next = next)
         }
@@ -257,8 +257,8 @@ class NowDetail(
                 val revert: PullRequestLink? = state?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { PullRequestLink(it, site.pullRequest(detail.history.task.repo, it), ci = null, conflict = null) }
                 return when {
                     baseCi.isRecovered -> NowDetail("PR이 병합되어 끝났습니다", "good", reasons, "병합한 뒤 기준 브랜치의 CI가 실패했지만 그사이 다시 통과했습니다.")
-                    revert != null -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons, "되돌리는 PR을 열어 두었습니다. 되돌릴 것이면 그 PR을 병합하고, 아니면 기준 브랜치를 고쳐 주세요.", revert)
-                    else -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons + listOfNotNull(state?.revertFailure?.let { "되돌리는 PR은 열지 않았습니다. ${it.replace("`", "")}" }), "기준 브랜치를 고치거나 병합한 것을 되돌려 주세요.")
+                    revert != null -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons, "롤백 PR을 생성했습니다. 롤백하려면 해당 PR을 병합하고, 그렇지 않으면 기준 브랜치를 수정해 주세요.", revert)
+                    else -> NowDetail("병합한 뒤 CI가 실패했습니다", "critical", reasons + listOfNotNull(state?.revertFailure?.let { "롤백 PR은 생성하지 않았습니다. ${it.replace("`", "")}" }), "기준 브랜치를 수정하거나 병합한 변경 사항을 롤백해 주세요.")
                 }
             }
             val next: String? = when (detail.history.task.status) {
@@ -272,10 +272,10 @@ class NowDetail(
 
         private fun failureOf(task: Task, cause: FixCause?): String = when (cause) {
             null -> if (task.kind == TaskKind.PLAN) "목표를 이슈로 나누지 못했습니다" else "작업이 실패했습니다"
-            is FixCause.CiFailure -> "PR의 CI를 고치지 못했습니다"
-            is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 끝내지 못했습니다"
-            is FixCause.MergeReview -> "병합 전 리뷰를 끝내지 못했습니다"
-            is FixCause.Findings -> "리뷰에서 지적받은 것을 고치지 못했습니다"
+            is FixCause.CiFailure -> "PR의 CI 실패를 수정하지 못했습니다"
+            is FixCause.ReviewRequest -> "PR 댓글로 요청한 작업을 완료하지 못했습니다"
+            is FixCause.MergeReview -> "병합 전 리뷰를 완료하지 못했습니다"
+            is FixCause.Findings -> "리뷰 지적 사항을 수정하지 못했습니다"
             is FixCause.Conflict -> "PR의 충돌을 풀지 못했습니다"
         }
 
@@ -335,7 +335,7 @@ class NowDetail(
         }
 
         private fun ofQueued(wait: TaskWait?, cause: FixCause?): NowDetail = when {
-            wait != null && wait.stoppedBy.isNotEmpty() -> NowDetail("앞의 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.first().task.id.value)
+            wait != null && wait.stoppedBy.isNotEmpty() -> NowDetail("선행 작업이 멈춰 시작할 수 없습니다", "warning", prior = wait.stoppedBy.first().task.id.value)
             wait != null && wait.after.isNotEmpty() -> ofBlocked(wait.fronts.firstOrNull() ?: wait.after.first(), wait.after)
             // 사람이 풀어야 시작한다.
             wait != null && !wait.isRestored && (wait.hold != null || wait.goal != null || wait.disk != null || !wait.agentRegistered) -> NowDetail("시작하지 못하고 있습니다", "warning")
@@ -354,16 +354,16 @@ class NowDetail(
             val name: String = "#${front.task.issueNumber}${front.task.scope?.let { " $it" }.orEmpty()}"
             // 사이에 다른 작업이 있으면 맨 앞의 것이 병합돼도 바로 시작하지 않는다.
             val start: String = when {
-                after.size > 1 -> "병합되고 나머지 앞의 작업도 모두 끝나면 스스로 시작합니다."
-                front.task.id == after.single().task.id -> "병합되면 스스로 시작합니다."
-                else -> "병합된 뒤 그 사이의 작업까지 차례로 병합되면 스스로 시작합니다."
+                after.size > 1 -> "병합되고 나머지 선행 작업도 모두 끝나면 자동으로 시작합니다."
+                front.task.id == after.single().task.id -> "병합되면 자동으로 시작합니다."
+                else -> "병합된 뒤 그 사이의 작업까지 차례로 병합되면 자동으로 시작합니다."
             }
             return when (front.task.status) {
-                TaskStatus.ASKED -> NowDetail("앞의 작업($name)이 답을 기다립니다", "warning", next = "그 질문에 답해야 이어 갑니다. PR이 $start", prior = front.task.id.value)
-                TaskStatus.FAILED, TaskStatus.CANCELED -> NowDetail("앞의 작업($name)의 PR을 끝내야 시작합니다", "warning", next = "그 PR을 고치던 일이 멈췄습니다. PR이 $start", prior = front.task.id.value)
+                TaskStatus.ASKED -> NowDetail("선행 작업($name)이 답을 기다립니다", "warning", next = "그 질문에 답해야 이어 갑니다. PR이 $start", prior = front.task.id.value)
+                TaskStatus.FAILED, TaskStatus.CANCELED -> NowDetail("선행 작업($name)의 PR을 끝내야 시작합니다", "warning", next = "그 PR을 고치던 일이 멈췄습니다. PR이 $start", prior = front.task.id.value)
                 // 사람이 병합할지 ADE가 병합할지는 그 작업에 나온다.
-                TaskStatus.PR_OPENED -> NowDetail("앞의 작업을 기다립니다", "plain", next = "${name}의 PR이 $start 그 PR에 사람이 할 일이 있는지는 그 작업에서 봅니다.", prior = front.task.id.value)
-                else -> NowDetail("앞의 작업을 기다립니다", "plain", next = "${name}의 PR이 $start")
+                TaskStatus.PR_OPENED -> NowDetail("선행 작업을 기다립니다", "plain", next = "${name}의 PR이 $start 그 PR에 사람이 할 일이 있는지는 그 작업에서 봅니다.", prior = front.task.id.value)
+                else -> NowDetail("선행 작업을 기다립니다", "plain", next = "${name}의 PR이 $start")
             }
         }
 
@@ -371,15 +371,15 @@ class NowDetail(
             // agent는 끝났고 서버가 검증하거나 푸시하고 있다.
             val finished: Boolean = detail.history.attempts.lastOrNull()?.isReusableFor(detail.history.task) == true
             val title: String = when (cause) {
-                is FixCause.MergeReview -> if (detail.fix?.isDeepReview == true) "병합하기 전에 한 번 더 깊이 리뷰하고 있습니다" else "병합하기 전에 리뷰하고 있습니다"
+                is FixCause.MergeReview -> if (detail.fix?.isDeepReview == true) "병합하기 전에 심층 리뷰를 진행하고 있습니다" else "병합하기 전에 리뷰하고 있습니다"
                 is FixCause.CiFailure -> "PR의 CI 실패를 고치고 있습니다"
-                is FixCause.ReviewRequest -> "PR의 댓글에서 시킨 일을 하고 있습니다"
+                is FixCause.ReviewRequest -> "PR 댓글로 요청한 작업을 진행하고 있습니다"
                 is FixCause.Findings -> "리뷰에서 지적받은 것을 고치고 있습니다"
-                is FixCause.Conflict -> "PR의 충돌을 풀고 있습니다"
-                null -> if (detail.history.task.kind == TaskKind.PLAN) "목표를 이슈로 나누고 있습니다" else if (finished) "에이전트가 끝나 결과를 확인하고 있습니다" else "에이전트가 이슈를 풀고 있습니다"
+                is FixCause.Conflict -> "PR의 충돌을 해결하고 있습니다"
+                null -> if (detail.history.task.kind == TaskKind.PLAN) "목표를 이슈로 나누고 있습니다" else if (finished) "에이전트가 끝나 결과를 확인하고 있습니다" else "에이전트가 이슈를 처리하고 있습니다"
             }
             val next: String = when (cause) {
-                is FixCause.MergeReview -> "문제가 없${if (detail.history.task.goalId == null) "고 등급이 T1이나 T2면" else "으면"} ADE가 병합합니다. 고칠 것이 있으면 한 번 고쳐 보고, 그래도 남으면 여기서 알립니다."
+                is FixCause.MergeReview -> "문제가 없${if (detail.history.task.goalId == null) "고 등급이 T1이나 T2면" else "으면"} ADE가 병합합니다. 수정할 사항이 있으면 한 번 자동으로 수정하고, 그래도 남아 있으면 여기에서 알려 드립니다."
                 is FixCause.Findings -> "끝나면 PR에 커밋을 더하고, CI와 리뷰를 다시 합니다."
                 null -> if (detail.history.task.kind == TaskKind.PLAN) "끝나면 나눈 이슈마다 작업을 시작합니다." else "끝나면 PR을 엽니다."
                 else -> "끝나면 PR에 커밋을 더합니다."
@@ -399,13 +399,13 @@ class NowDetail(
                 Turn.CONFLICT -> of("PR의 충돌을 풀어야 합니다", "critical")
                 Turn.CI ->
                     if (detail.pullRequest?.ciStatus == CiStatus.STOPPED) of("PR의 CI가 멈췄습니다", "warning", "취소됐거나 승인을 기다리는 검사가 있습니다. PR에서 확인해 주세요.")
-                    else of("PR의 CI가 실패했습니다", "critical", "ADE가 스스로 고치기를 시작하지 않으면 직접 고치거나, PR에 /ade 댓글을 써서 맡겨 주세요.")
-                Turn.BASE -> of("기준 브랜치의 CI를 고쳐 주세요", "warning", "고쳐지면 ADE가 스스로 병합합니다. 기다리지 않을 것이면 PR을 직접 병합해 주세요.")
+                    else of("PR의 CI가 실패했습니다", "critical", "ADE가 자동으로 수정을 시작하지 않으면 직접 수정하거나, PR에 /ade 댓글을 작성해 맡겨 주세요.")
+                Turn.BASE -> of("기준 브랜치의 CI 문제를 해결해 주세요", "warning", "해결되면 ADE가 자동 병합합니다. 기다리지 않으려면 PR을 직접 병합해 주세요.")
                 Turn.HELD, Turn.UNREAD -> of("PR을 검토하고 병합해 주세요", "review")
                 Turn.CHECK -> of("PR의 CI가 끝나기를 기다립니다", "running", if (detail.autoMerge == null || detail.autoMerge.status == AutoMergeStatus.HELD) "통과하면 검토할 차례입니다. 먼저 봐도 됩니다." else "통과하면 ADE가 이어서 봅니다.")
                 Turn.MERGE -> NowDetail("ADE가 병합할 PR입니다", "running", listOfNotNull(pullRequest.autoMerge))
                 Turn.LIMIT -> NowDetail("ADE가 병합하기를 멈춘 PR입니다", "warning", reasons, "목표가 이어 가면 다시 합니다.", pullRequest.link)
-                else -> of("PR을 검토하고 병합해 주세요", "review", "고칠 것이 있으면 PR에 /ade로 시작하는 댓글을 써서 맡겨 주세요.")
+                else -> of("PR을 검토하고 병합해 주세요", "review", "수정할 내용이 있으면 PR에 /ade로 시작하는 댓글을 작성해 맡겨 주세요.")
             }
         }
 
@@ -600,9 +600,9 @@ class StopDetail(
 }
 
 // 뒤의 작업까지 멈추게 한 까닭. 목록과 상세가 같은 말을 쓴다.
-fun stopReasonOf(blocker: PriorTask): String = "앞의 작업(#${blocker.task.issueNumber}${blocker.task.scope?.let { " $it" }.orEmpty()})" + when {
+fun stopReasonOf(blocker: PriorTask): String = "선행 작업(#${blocker.task.issueNumber}${blocker.task.scope?.let { " $it" }.orEmpty()})" + when {
     blocker.pullRequestState == PullRequestState.CLOSED -> "의 PR이 닫혔습니다"
-    blocker.task.isUndecided -> "이 바꾼 것 없이 끝났고, 바꿀 것이 없는지 확인하지 못했습니다"
+    blocker.task.isUndecided -> "이 코드 변경 없이 끝났지만, 정말 변경할 내용이 없는지 확인하지 못했습니다"
     blocker.task.status == TaskStatus.CANCELED -> "을 취소했습니다"
     else -> "이 실패했습니다"
 }
@@ -635,16 +635,16 @@ class PullRequestDetail(
                     !open || !pullRequest.conflicted || task.kind == TaskKind.REVIEW -> null
                     hold != null -> "기준 브랜치와 충돌해 병합할 수 없습니다. PR에서 직접 풀어 주세요."
                     // Goal의 PR은 스스로 푼다(ConflictFixStarter).
-                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "PR에 /ade 댓글을 쓰면 ADE가 풉니다." else "ADE가 스스로 풀기 시작하지 않으면 PR에 /ade 댓글을 써서 맡겨 주세요."}"
+                    else -> "기준 브랜치와 충돌해 병합할 수 없습니다. ${if (task.goalId == null) "PR에 /ade 댓글을 작성하면 ADE가 해결합니다." else "ADE가 자동으로 해결을 시작하지 않으면 PR에 /ade 댓글을 작성해 맡겨 주세요."}"
                 },
                 autoMerge = when {
-                    autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 스스로 병합했습니다."
+                    autoMerge?.status == AutoMergeStatus.MERGED -> "ADE가 자동 병합했습니다."
                     !open || hold != null -> null
                     turn == Turn.UNREAD -> "한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다. PR에서 직접 확인해 주세요."
                     autoMerge == null -> null
                     task.kind == TaskKind.REVIEW -> autoMerge.reason.orEmpty().replace("`", "")
                     // 이유에는 GitHub의 댓글에 쓰는 표시(`)가 있다.
-                    autoMerge.status == AutoMergeStatus.HELD -> "직접 봐 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
+                    autoMerge.status == AutoMergeStatus.HELD -> "직접 확인해 주세요: ${autoMerge.reason.orEmpty().replace("`", "")}"
                     else -> "자동 병합: ${autoMerge.reason.orEmpty()}"
                 },
             )
@@ -729,10 +729,10 @@ class FixDetail(
                 FixResult.PUSHED -> "푸시함"
                 FixResult.NO_CHANGES -> "변경 없음"
                 FixResult.APPROVED -> "승인함"
-                FixResult.ESCALATED -> "통과, 등급이 높아 사람에게 넘김"
-                FixResult.RETURNED -> "고칠 것 있음"
-                FixResult.HELD -> "사람에게 넘김"
-                FixResult.DROPPED -> "그만둠: 그사이 PR이 끝났거나 커밋이 더해졌거나, ${if (task.kind == TaskKind.REVIEW) "밖에서 연 PR을 맡지 않기로 했거나, " else ""}백업에서 되살림"
+                FixResult.ESCALATED -> "통과, 변경 등급이 높아 확인 필요"
+                FixResult.RETURNED -> "수정 필요"
+                FixResult.HELD -> "확인 필요"
+                FixResult.DROPPED -> "중단됨: PR이 종료되거나 새 커밋이 추가됐거나, ${if (task.kind == TaskKind.REVIEW) "외부 PR을 맡지 않도록 설정이 변경됐거나, " else ""}백업에서 복구됨"
                 // 작업이 하는 일은 하나뿐이라, 지금 하는 일이 아니면 끝내지 못한 것이다.
                 null -> when {
                     fix.number != task.fixNumber || task.status.isEnded -> "미완료"
@@ -750,7 +750,7 @@ private val FixCause.label: String
     get() = when (this) {
         is FixCause.CiFailure -> "CI 수정 ($jobs)"
         is FixCause.ReviewRequest -> "댓글 반영 ($author)"
-        is FixCause.MergeReview -> if (deepFor == null) "병합 전 리뷰 ($reviewer)" else "깊은 리뷰 ($reviewer)"
+        is FixCause.MergeReview -> if (deepFor == null) "병합 전 리뷰 ($reviewer)" else "심층 리뷰 ($reviewer)"
         is FixCause.Findings -> "리뷰 지적 수정"
         is FixCause.Conflict -> "충돌 해결"
     }

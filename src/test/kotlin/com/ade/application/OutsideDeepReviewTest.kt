@@ -29,18 +29,18 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     fun mergesAfterDeepReview() {
         turnOn()
         val task: TaskId = open(12)
-        assertFalse("# 깊은 리뷰" in prompts.last(), prompts.last())
+        assertFalse("# 심층 리뷰" in prompts.last(), prompts.last())
         track()
-        assertEquals("WAITING $REVIEWER 에이전트가 한 번 더 깊이 리뷰합니다. $TOO_MANY", state(task))
+        assertEquals("WAITING $REVIEWER 에이전트가 심층 리뷰를 진행합니다. $TOO_MANY", state(task))
         assertEquals("[] []", "${comments.written} ${pullRequests.merged}")
         review("다시 보아도 맞다.\nGRADE: T1\nVERDICT: MERGE")
         runNextTask.execute()
-        assertTrue("# 깊은 리뷰" in prompts.last() && TOO_MANY in prompts.last() && "무엇을 바꿨다." in prompts.last(), prompts.last())
+        assertTrue("# 심층 리뷰" in prompts.last() && TOO_MANY in prompts.last() && "무엇을 바꿨다." in prompts.last(), prompts.last())
         track(3)
 
         assertEquals("MERGED null", state(task))
         val comment: String = comments.written.first()
-        assertTrue("- 등급 T1(설계가 그대로인 수정)" in comment && "- 한 번 더 한 깊은 리뷰. 그렇게 한 까닭: $TOO_MANY" in comment && "다시 보아도 맞다." in comment, comment)
+        assertTrue("- 등급 T1(설계 변경 없는 수정)" in comment && "- 추가로 진행한 심층 리뷰. 진행한 이유: $TOO_MANY" in comment && "다시 보아도 맞다." in comment, comment)
         assertEquals(0, rows("select id from inquiry").size)
     }
 
@@ -51,8 +51,8 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         review(HIGH)
         val task: TaskId = open(12)
         track(3)
-        assertEquals("HELD 등급이 T3(쓰던 방식이 바뀜)입니다. 이렇게 바꿀지는 사람이 정합니다. 최종 결정권자(`$me`)에게 병합할지 PR에서 물었습니다.", state(task))
-        assertTrue(comments.written.single().let { "지금 코드로 병합할까요?" in it && "- 등급: T3(쓰던 방식이 바뀜)" in it && "프로젝트의 규칙에도 걸렸습니다. $TOO_MANY" in it && "기본값이 달라진다." in it }, comments.written.toString())
+        assertEquals("HELD 등급이 T3(기존 사용 방식 변경)입니다. 이 방향으로 변경할지는 담당자가 결정해야 합니다. 최종 결정권자(`$me`)에게 PR에서 병합 승인을 요청했습니다.", state(task))
+        assertTrue(comments.written.single().let { "현재 코드를 병합할까요?" in it && "- 변경 등급: T3(기존 사용 방식 변경)" in it && "프로젝트의 자동 병합 규칙도 충족하지 못했습니다. $TOO_MANY" in it && "기본값이 달라진다." in it }, comments.written.toString())
 
         post("/ade ${question().label} 1")
         say("감사합니다!", login = AUTHOR)
@@ -66,7 +66,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         val risky: TaskId = open(13)
         track(3)
-        assertTrue(state(risky).startsWith("HELD 사람이 보기로 한 파일을 바꿨습니다: `services/payment/Pay.kt` $TOO_MANY"), state(risky))
+        assertTrue(state(risky).startsWith("HELD 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt` $TOO_MANY"), state(risky))
         assertEquals(listOf("APPROVED null"), reviews(risky))
     }
 
@@ -77,7 +77,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         turnOn()
         val task: TaskId = open(12)
         track()
-        listOf("T3(쓰던 방식이 바뀜)", "T4(새 개념)").forEach { grade ->
+        listOf("T3(기존 사용 방식 변경)", "T4(새로운 개념 도입)").forEach { grade ->
             say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
             track(2)
             post("/ade ${question().label} 1")
@@ -112,7 +112,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T4(새 개념)입니다."), state(task))
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T4(새로운 개념 도입)입니다."), state(task))
         assertTrue("새 구조가 생긴다." in comments.written.last(), comments.written.last())
         post("/ade ${question().label} 1")
         track(2)
@@ -168,7 +168,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD ${me}가 쓴 말(잠깐, 기본값을") && "앞의 리뷰가 매긴 등급이 T3" in state(task), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 작성한 의견(잠깐, 기본값을") && "이전 리뷰 결과입니다. 등급이 T3" in state(task), state(task))
         assertTrue("여전히 기본값이 바뀐다." in comments.written.last(), comments.written.last())
         // 답하지 않았으면 CI를 다시 돌려도 병합하지 않는다.
         listOf(CiStatus.FAILED, CiStatus.PASSED).forEach { status ->
@@ -206,7 +206,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD ${me}가 쓴 말(잠깐, 기본값을") && "앞의 리뷰가 매긴 등급이 T3" in state(task), state(task))
+        assertTrue(state(task).startsWith("HELD ${me}가 작성한 의견(잠깐, 기본값을") && "이전 리뷰 결과입니다. 등급이 T3" in state(task), state(task))
     }
 
     @Test
@@ -225,7 +225,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runReview()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T3"), state(task))
     }
 
     @Test
@@ -245,7 +245,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD 리뷰를 끝내지 못했습니다."), state(task))
+        assertTrue(state(task).startsWith("HELD 리뷰를 완료하지 못했습니다."), state(task))
         assertTrue("기본값이 바뀐다." in comments.written.last(), comments.written.last())
         post("/ade ${question().label} 1")
         track(2)
@@ -274,7 +274,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runNextTask.execute()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T3"), state(task))
     }
 
     @Test
@@ -289,8 +289,8 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         pass()
         runReview()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
-        assertTrue("- 판정: 고칠 것이 있다\n- 등급: T3(쓰던 방식이 바뀜)" in comments.written.last(), comments.written.last())
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T3"), state(task))
+        assertTrue("- 판정: 수정 필요\n- 변경 등급: T3(기존 사용 방식 변경)" in comments.written.last(), comments.written.last())
         post("/ade ${question().label} 1")
         track(2)
         assertEquals("MERGED null", state(task))
@@ -330,7 +330,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         review("기본값이 바뀐다.\nVERDICT: MERGE")
         runNextTask.execute()
         track()
-        assertEquals("WAITING 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.", state(task))
+        assertEquals("WAITING 리뷰를 완료하지 못했습니다. 잠시 뒤 다시 시도합니다.", state(task))
         listOf("task_fix set finished_at = finished_at", "inquiry set asked_at = asked_at").forEach { jdbcClient.sql("update $it - interval 6 minute").update() }
         review(HIGH)
         runReview()
@@ -372,7 +372,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         runReview()
         assertTrue("# 앞의 리뷰가 매긴 높은 등급" in prompts.last() && "기본값이 달라진다." in prompts.last(), prompts.last())
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T3"), state(task))
         assertEquals("$asked []", "${question()} ${pullRequests.merged}")
 
         push(12, 2)
@@ -393,7 +393,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         say("/ade 이름은 맞습니다", login = AUTHOR, association = "NONE")
         runReview()
         track(2)
-        assertTrue(state(task).startsWith("HELD 앞의 리뷰가 매긴 등급이 T3"), state(task))
+        assertTrue(state(task).startsWith("HELD 이전 리뷰 결과입니다. 등급이 T3"), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
 
@@ -459,7 +459,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
         runReview()
         track(2)
-        assertTrue(state(task).startsWith("HELD 깊은 리뷰를 끝내지 못했습니다. $TOO_MANY"), state(task))
+        assertTrue(state(task).startsWith("HELD 심층 리뷰를 완료하지 못했습니다. $TOO_MANY"), state(task))
         assertTrue("깊이 보니 기본값이 바뀐다." in comments.written.single(), comments.written.toString())
     }
 
@@ -472,7 +472,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         hold()
         runNextTask.execute()
         track(3)
-        assertTrue(state(held).startsWith("HELD 리뷰한 에이전트가 사람이 정해야 한다고 했습니다."), state(held))
+        assertTrue(state(held).startsWith("HELD 리뷰에서 담당자의 결정이 필요한 사항이 발견됐습니다."), state(held))
 
         pass()
         val unfinished: TaskId = open(13)
@@ -483,12 +483,12 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         }
         runNextTask.execute()
         track()
-        assertEquals("WAITING 리뷰를 끝내지 못했습니다. 잠시 뒤 한 번 더 합니다.", state(unfinished))
+        assertEquals("WAITING 리뷰를 완료하지 못했습니다. 잠시 뒤 다시 시도합니다.", state(unfinished))
         jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
         runReview()
-        assertTrue("# 깊은 리뷰" in prompts.last(), prompts.last())
+        assertTrue("# 심층 리뷰" in prompts.last(), prompts.last())
         track(3)
-        assertTrue(state(unfinished).startsWith("HELD 깊은 리뷰를 끝내지 못했습니다. $TOO_MANY"), state(unfinished))
+        assertTrue(state(unfinished).startsWith("HELD 심층 리뷰를 완료하지 못했습니다. $TOO_MANY"), state(unfinished))
         assertEquals(listOf("APPROVED null", "HELD $TOO_MANY", "HELD $TOO_MANY"), reviews(unfinished))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
     }
@@ -517,13 +517,13 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
         assertEquals(0, comments.written.size)
         runNextTask.execute()
         track(3)
-        assertEquals("HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
-        assertTrue(comments.written.single().let { "- 등급: T2(작은 추가)" in it && "깊은 리뷰까지 했다" in it && "직접 볼 것이 있다" !in it }, comments.written.toString())
+        assertEquals("HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
+        assertTrue(comments.written.single().let { "- 변경 등급: T2(소규모 기능 추가)" in it && "심층 리뷰를 진행한 이유" in it && "직접 확인해야 할 사항이 있습니다" !in it }, comments.written.toString())
 
         review(HIGH)
         open(13)
         track(3)
-        assertTrue(comments.written.last().let { "병합하기 전에 직접 볼 것이 있다. 등급이 T3(쓰던 방식이 바뀜)입니다." in it && TOO_MANY in it }, comments.written.toString())
+        assertTrue(comments.written.last().let { "병합하기 전에 직접 확인해야 할 사항이 있습니다. 등급이 T3(기존 사용 방식 변경)입니다." in it && TOO_MANY in it }, comments.written.toString())
         assertEquals("3 []", "${agentRunner.ran.size} ${pullRequests.merged}")
     }
 
@@ -532,7 +532,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     fun reportsEarlierHold() {
         pullRequests.files = { MANY_FILES.take(1) }
         turnOn(OutsideReview.REVIEW)
-        listOf("결제 규칙이 바뀐다.\nVERDICT: HOLD" to "앞의 리뷰가 사람에게 넘긴 것을 아직 정하지 않았습니다.", HIGH to "앞의 리뷰가 매긴 등급이 T3(쓰던 방식이 바뀜)입니다.").forEachIndexed { index, (report, told) ->
+        listOf("결제 규칙이 바뀐다.\nVERDICT: HOLD" to "이전 리뷰에서 담당자의 결정이 필요하다고 한 사항이 아직 결정되지 않았습니다.", HIGH to "이전 리뷰 결과입니다. 등급이 T3(기존 사용 방식 변경)입니다.").forEachIndexed { index, (report, told) ->
             review(report)
             if (index == 0) open(12) else push(12, 2).also { runReview() }
             track()
@@ -540,7 +540,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
             say("/ade 다시 봐 주세요", login = AUTHOR, association = "NONE")
             runReview()
             track(2)
-            assertTrue(comments.written.last().let { "**판정: 병합해도 된다.**" in it && "병합하기 전에 직접 볼 것이 있다. $told" in it }, comments.written.last())
+            assertTrue(comments.written.last().let { "**판정: 병합 가능.**" in it && "병합하기 전에 직접 확인해야 할 사항이 있습니다. $told" in it }, comments.written.last())
         }
     }
 
@@ -552,6 +552,6 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
 
         // 파일 10개까지인 기본 규칙을 넘는다.
         private val MANY_FILES: List<ChangedFile> = List(11) { ChangedFile("src/Name$it.kt", null, removed = false, lines = 2, patch = "+a") }
-        private const val TOO_MANY = "바뀐 파일이 11개라 정해 둔 10개를 넘습니다."
+        private const val TOO_MANY = "변경된 파일이 11개로, 설정된 최대 10개를 초과합니다."
     }
 }

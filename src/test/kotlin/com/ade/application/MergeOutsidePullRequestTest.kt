@@ -45,7 +45,7 @@ class MergeOutsidePullRequestTest(
         turnOn()
         val task: TaskId = open(12)
         trackPullRequests.execute()
-        assertEquals("WAITING 병합해도 된다고 판정했습니다. 곧 병합합니다.", state(task))
+        assertEquals("WAITING 병합 가능하다고 판정했습니다. 곧 병합합니다.", state(task))
         assertEquals(Turn.MERGE, turn(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
 
@@ -58,7 +58,7 @@ class MergeOutsidePullRequestTest(
         assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged.toList())
         assertEquals("로그인 고치기 (#12)", pullRequests.titles.single())
         val comment: String = comments.written.single()
-        assertTrue("판정: 병합해도 된다" in comment && "차례가 되면 ADE가 병합한다" in comment && "- GitHub CI" in comment && "`$REVIEWER`의 리뷰" in comment && "바뀐 파일 1개, 2줄" in comment, comment)
+        assertTrue("판정: 병합 가능" in comment && "순서가 되면 ADE가 자동 병합합니다" in comment && "- GitHub CI" in comment && "`$REVIEWER`의 리뷰" in comment && "변경된 파일 1개, 2줄" in comment, comment)
         assertFalse("@" in comment, comment)
 
         merged(12)
@@ -80,7 +80,7 @@ class MergeOutsidePullRequestTest(
         sendReplies.execute()
         val asked: InquiryId = question()
         val comment: String = comments.written.single()
-        assertTrue("@$me" in comment && "#12 PR을 지금 코드로 병합할까요?" in comment && "결제 규칙이 바뀐다." in comment && "1. 지금 코드를 병합한다" in comment && "2. 병합하지 않는다" in comment && "/ade ${asked.label}" in comment, comment)
+        assertTrue("@$me" in comment && "#12의 현재 코드를 병합할까요?" in comment && "결제 규칙이 바뀐다." in comment && "1. 지금 코드를 병합한다" in comment && "2. 병합하지 않는다" in comment && "/ade ${asked.label}" in comment, comment)
         assertEquals(Turn.ANSWER, turn(task))
         assertEquals(listOf(asked), getInbox.execute(viewer).questions.map { it.inquiry.id })
         assertEquals(emptyList<TaskId>(), getInbox.execute(viewer).reviews.map { it.task.id })
@@ -88,7 +88,7 @@ class MergeOutsidePullRequestTest(
         post("/ade ${asked.label} 1", login = "colleague", association = "COLLABORATOR", id = 99)
         track(2)
         sendReplies.execute()
-        assertTrue("최종 결정권자(`$me`)만 답할 수 있다" in comments.written.last(), comments.written.last())
+        assertTrue("최종 결정권자(`$me`)만 답변할 수 있습니다" in comments.written.last(), comments.written.last())
         assertEquals("OPEN", rows("select status from inquiry").single())
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
 
@@ -109,7 +109,7 @@ class MergeOutsidePullRequestTest(
         track()
         answerInquiry.execute(question(), InquiryChoice.Option(2, "다음 분기에 한다"), viewer)
         track(3)
-        assertEquals("RETURNED ${me}가 병합하지 않기로 했습니다. 새 커밋을 push하면 다시 보고, 병합할지 또 묻습니다.", state(task))
+        assertEquals("RETURNED ${me}가 병합하지 않기로 결정했습니다. 새 커밋을 push하면 다시 리뷰하고 병합 여부를 새로 확인합니다.", state(task))
         assertEquals(Turn.AUTHOR, turn(task))
         assertEquals(1, agentRunner.ran.size)
 
@@ -155,7 +155,7 @@ class MergeOutsidePullRequestTest(
         track(3)
         sendReplies.execute()
         assertEquals(listOf("WITHDRAWN", "OPEN"), rows("select status from inquiry order by id"))
-        assertTrue("나누어 올리면" in comments.written.last(), comments.written.last())
+        assertTrue("PR을 나눠서 올리면" in comments.written.last(), comments.written.last())
         assertEquals(1, agentRunner.ran.size)
 
         pullRequests.files = { listOf(ChangedFile("src/A.kt", null, removed = false, lines = 2, patch = "+a")) }
@@ -165,9 +165,9 @@ class MergeOutsidePullRequestTest(
         jdbcClient.sql("update auto_merge set head_since = head_since - interval 31 minute").update()
         runReview()
         track(2)
-        assertTrue("CI가 돌지 않습니다." in state(task), state(task))
+        assertTrue("실행된 CI가 없습니다." in state(task), state(task))
         // 확인할 CI가 없어 기준 branch를 합치지 않고 바로 병합한다.
-        assertTrue("1번이면 병합합니다. 2번이면" in comments.written.last(), comments.written.last())
+        assertTrue("1번을 선택하면 병합합니다. 2번을 선택하면" in comments.written.last(), comments.written.last())
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         // CI가 없으면 기준 branch를 합쳐도 새로 알 수 있는 것이 없어 바로 병합한다.
         pullRequests.behind = { 3 }
@@ -193,7 +193,7 @@ class MergeOutsidePullRequestTest(
         pass()
         val other: TaskId = open(13)
         track(2)
-        assertEquals("WAITING 병합해도 됩니다. 앞의 PR이 병합되기를 기다립니다.", state(other))
+        assertEquals("WAITING 병합 가능합니다. 먼저 병합할 PR을 기다립니다.", state(other))
         assertEquals(Turn.MERGE, turn(other))
 
         baseMerges.merged += commit(12, 2)
@@ -274,7 +274,7 @@ class MergeOutsidePullRequestTest(
             runReview()
             assertTrue("${round}번째 의견" in prompts.last(), prompts.last())
             trackPullRequests.execute()
-            assertEquals("WAITING 병합해도 된다고 판정했습니다. 곧 병합합니다.", state(task))
+            assertEquals("WAITING 병합 가능하다고 판정했습니다. 곧 병합합니다.", state(task))
         }
         say("또 있다")
         track(2)
@@ -305,7 +305,7 @@ class MergeOutsidePullRequestTest(
         track(3)
         sendReplies.execute()
         assertTrue(state(task).startsWith("HELD GitHub가 병합을 거절했습니다"), state(task))
-        assertTrue("@$me" in comments.written.last() && "아직 하지 못했다" in comments.written.last() && "approving review" in comments.written.last(), comments.written.toString())
+        assertTrue("@$me" in comments.written.last() && "아직 완료하지 못했습니다" in comments.written.last() && "approving review" in comments.written.last(), comments.written.toString())
         assertEquals(2, comments.written.size)
         assertEquals(Turn.HELD, turn(task))
 
@@ -328,7 +328,7 @@ class MergeOutsidePullRequestTest(
         failBase()
         merged(12)
         val approved: String = pullRequests.bodies.single()
-        assertTrue("#12 PR을 병합한 뒤" in approved && "병합은 `$me`의 답(${asked.label})을 받아 했다." in approved && "@" !in approved, approved)
+        assertTrue("PR #12 병합 후" in approved && "- 병합 승인자: `$me`\n- 승인 요청: ${asked.label}\n" in approved && "@" !in approved, approved)
 
         clean()
         turnOn()
@@ -342,7 +342,7 @@ class MergeOutsidePullRequestTest(
         failBase()
         merged(12)
         val reviewed: String = pullRequests.bodies.single()
-        assertTrue("#12 PR을 병합한 뒤" in reviewed && "의 답(" !in reviewed, reviewed)
+        assertTrue("PR #12 병합 후" in reviewed && "병합 승인자" !in reviewed, reviewed)
     }
 
     @Test
@@ -376,7 +376,7 @@ class MergeOutsidePullRequestTest(
             0
         }
         track(2)
-        assertTrue(state(before).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(before))
+        assertTrue(state(before).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(before))
         assertEquals(0, pullRequests.merged.size)
 
         clean()
@@ -387,7 +387,7 @@ class MergeOutsidePullRequestTest(
             MergeResult.Refused("Base branch was modified")
         }
         track(2)
-        assertTrue(state(during).startsWith("RETURNED ${me}가 병합하지 않기로 했습니다"), state(during))
+        assertTrue(state(during).startsWith("RETURNED ${me}가 병합하지 않기로 결정했습니다"), state(during))
         assertEquals(1, pullRequests.merged.size)
     }
 
@@ -462,15 +462,15 @@ class MergeOutsidePullRequestTest(
 
         val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertEquals("false REVIEW", "${policy.enabled} ${policy.outside}")
-        assertTrue("밖에서 연 PR은 판정만 합니다. 다시 병합하게 하려면" in policy.haltedReason.orEmpty(), policy.haltedReason)
+        assertTrue("외부 PR은 판정만 진행합니다. 다시 병합하게 하려면" in policy.haltedReason.orEmpty(), policy.haltedReason)
         assertEquals(listOf(FakePullRequests.MERGE_COMMIT), revertBranches.reverted.toList())
-        assertFalse("의 답(" in pullRequests.bodies.single(), pullRequests.bodies.single())
+        assertFalse("병합 승인자" in pullRequests.bodies.single(), pullRequests.bodies.single())
         assertEquals("FAILED", rows("select after_status from auto_merge where task_id = '${task.value}'").single())
         assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
         // 올린 쪽은 ADE의 화면을 보지 못한다. 그 PR에 알린다.
-        assertEquals(1, comments.written.count { "기준 브랜치의 CI가 실패해" in it && "되돌리는 PR을 열었다. ${pullRequests.opened.getValue("ade/revert-${task.value}")}" in it })
+        assertEquals(1, comments.written.count { "기준 브랜치의 CI가 실패해" in it && "롤백 PR을 생성했습니다. ${pullRequests.opened.getValue("ade/revert-${task.value}")}" in it })
         track()
-        assertEquals("HELD 사람이 정해야 한다고 판정했습니다.", state(other))
+        assertEquals("HELD 담당자의 확인이 필요하다고 판정했습니다.", state(other))
 
         chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
         assertNull(getAutoMerge.execute(viewer, project.id).haltedReason)
@@ -493,7 +493,7 @@ class MergeOutsidePullRequestTest(
         assertEquals("lead-dev", getAutoMerge.execute(viewer, project.id).decisionMaker)
         assertEquals(0, rows("select id from inquiry where status = 'OPEN'").size)
         track()
-        assertEquals("HELD 사람이 정해야 한다고 판정했습니다.", state(task))
+        assertEquals("HELD 담당자의 확인이 필요하다고 판정했습니다.", state(task))
 
         chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
         track()
@@ -537,7 +537,7 @@ class MergeOutsidePullRequestTest(
         trackPullRequests.execute()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         track()
-        assertEquals("HELD 병합해도 된다고 판정했습니다. 병합은 사람이 합니다.", state(task))
+        assertEquals("HELD 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", state(task))
     }
 
     @Test
@@ -584,7 +584,7 @@ class MergeOutsidePullRequestTest(
         runReview()
         assertTrue("결제 규칙이 바뀐다." in prompts.last() && "병합하지 않는다" in prompts.last(), prompts.last())
         track(2)
-        assertTrue("앞에서 ${viewer.login}가 병합하지 않기로 한 PR입니다." in state(task), state(task))
+        assertTrue("이전에 ${viewer.login}가 병합하지 않기로 결정한 PR입니다." in state(task), state(task))
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
@@ -607,7 +607,7 @@ class MergeOutsidePullRequestTest(
         track()
         jdbcClient.sql("update auto_merge set head_since = head_since - interval 31 minute").update()
         track(2)
-        assertTrue("답을 받은 뒤의 커밋에는 CI가 돌지 않았습니다." in state(task), state(task))
+        assertTrue("답변 이후 올라온 커밋에는 실행된 CI가 없습니다." in state(task), state(task))
         answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
         track()
         assertEquals("MERGED null", state(task))
@@ -657,7 +657,7 @@ class MergeOutsidePullRequestTest(
         pullRequests.changes = { (1..300).map { number -> file("src/$number.kt") } }
         push(12, 2)
         track(2)
-        assertTrue("나누어 올리면" in state(task), state(task))
+        assertTrue("PR을 나눠서 올리면" in state(task), state(task))
     }
 
     @Test
@@ -782,7 +782,7 @@ class MergeOutsidePullRequestTest(
         pullRequests.behind = { pullRequests.read = { number -> read(number).on("release") }; 0 }
         track()
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
-        assertEquals("RETURNED 프로젝트의 기준 브랜치(`main`)로 보낸 PR만 봅니다. 이 PR은 `release`로 보냈습니다.", state(task))
+        assertEquals("RETURNED 프로젝트의 기준 브랜치(`main`)를 대상으로 하는 PR만 리뷰합니다. 이 PR의 대상 브랜치는 `release`입니다.", state(task))
     }
 
     // 병합한 commit과 기준 branch의 CI가 실패하게 한다. 병합하기 전에 부르면 고쳐질 때까지 기다린다.

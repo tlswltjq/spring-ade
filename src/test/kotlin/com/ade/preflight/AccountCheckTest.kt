@@ -120,7 +120,7 @@ class AccountCheckTest(
     @Test
     @DisplayName("CI의 로그를 읽을 권한이 없으면 알리고, 끝난 CI가 없으면 확인하지 못했다고 적는다")
     fun checksCiLogs() {
-        val denied = "WARN octo/sample의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 스스로 고치지 못합니다."
+        val denied = "WARN octo/sample의 CI 로그를 읽을 권한이 없습니다. CI가 실패한 PR을 자동으로 수정하지 못합니다."
         answers["GET /repos/octo/sample/actions/jobs/9/logs"] = 403 to "{}"
         assertEquals(denied, gitHub().last())
 

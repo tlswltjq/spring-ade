@@ -88,35 +88,35 @@ class AnalyzeOnCommentTest(
 
         assertEquals(2, comments.written.size, comments.written.toString())
         val id: String = rows("select id from analysis").single()
-        assertTrue("이슈를 분석한다. 끝나면 여기에 답한다. (분석 `$id`)" in comments.written[0], comments.written[0])
+        assertTrue("이슈 분석을 접수했습니다. 완료되면 이 이슈에 결과를 남기겠습니다. (분석 `$id`)" in comments.written[0], comments.written[0])
         assertEquals(
             """
-            분석을 마쳤다. 제안이 2개, 먼저 정할 것이 1개 있다. 아직 시작한 작업은 없다. 서버를 켠 컴퓨터의 화면 `/ui/analyses/$id`에서 답하고 골라 맡긴다.
+            분석을 완료했습니다. 작업 제안 2개와 먼저 결정해야 할 사항 1개가 있습니다. 아직 시작한 작업은 없습니다. ADE 화면 `/ui/analyses/$id`에서 답변한 뒤 진행할 작업을 선택해 주세요.
 
             @${'\u200B'}octo 나눈다. #12
 
-            ### 정할 것 1
+            ### 결정이 필요한 사항 1
 
             무엇으로 할까
 
             1. 가
             2. 나 (추천)
 
-            추천하는 이유: 쉽다
+            추천 이유: 쉽다
 
-            ### 제안 1: `a`
+            ### 작업 제안 1: `a`
 
             A를 고친다
 
-            이렇게 묶은 이유: 작다
+            이 단위로 나눈 이유: 작다
 
-            ### 제안 2: `b`
+            ### 작업 제안 2: `b`
 
             B를 고친다
 
-            이렇게 묶은 이유: 따로다
+            이 단위로 나눈 이유: 따로다
 
-            먼저 병합할 제안: 1번
+            선행 작업: 제안 1번을 먼저 병합해야 합니다.
             """.trimIndent(),
             comments.written[1].substringAfter("-->\n"),
         )
@@ -144,7 +144,7 @@ class AnalyzeOnCommentTest(
         submitIssueRequests.execute()
 
         assertEquals(emptyList<String>(), rows("select id from task"))
-        assertEquals(1, rows("select body from reply").count { "이 서버는 목표를 맡지 않는다" in it })
+        assertEquals(1, rows("select body from reply").count { "이 서버에서는 목표 기능을 사용할 수 없습니다" in it })
     }
 
     @Test
@@ -157,7 +157,7 @@ class AnalyzeOnCommentTest(
         model.replies += plan("""{"summary":"방향부터 정한다","questions":[{"question":"무엇으로 할까","options":["가","나"],"recommended":1,"reason":"쉽다"}],"proposals":[]}""")
         repeat(2) { runNextAnalysis.execute() }
 
-        assertAnswers("이슈를 분석한다", "이슈를 분석한다", "맡길 작업이 없다고 보았다", "이슈에 답을 쓰고 `/ade 분석`을 새로 쓰거나, 서버를 켠 컴퓨터의 화면 `/ui/analyses/${id(2).value}`에서 답하고 이어서 분석한다.")
+        assertAnswers("이슈 분석을 접수했습니다", "이슈 분석을 접수했습니다", "진행할 작업이 없다고 판단했습니다", "이슈에 답변을 작성한 뒤 `/ade 분석`이라고 새로 작성하거나, ADE 화면 `/ui/analyses/${id(2).value}`에서 답변하고 분석을 이어서 진행해 주세요.")
 
         // 화면에서 답만 적어 두고 댓글로 다시 분석해도 그 답을 넘긴다.
         answerQuestion.execute(id(2), 1, 2, null)
@@ -195,7 +195,7 @@ class AnalyzeOnCommentTest(
         runNextAnalysis.execute()
 
         assertEquals(listOf("1|analyst|CANCELED", "2|analyst|FAILED", "3|analyst|CANCELED", "4|analyst|INTERRUPTED", "5|analyst|FAILED", "6|analyst|SUCCEEDED"), analyses())
-        assertAnswers("분석을 취소했다", "분석을 끝내지 못했다", "분석을 취소했다", "서버가 멈췄거나", "ade.repositories")
+        assertAnswers("분석을 취소했습니다", "분석을 완료하지 못했습니다", "분석을 취소했습니다", "서버가 멈췄거나", "ade.repositories")
     }
 
     @Test
@@ -211,7 +211,7 @@ class AnalyzeOnCommentTest(
         submitIssueRequests.execute()
 
         assertEquals(listOf("1|analyst|SUCCEEDED", "1|analyst|QUEUED"), analyses())
-        assertAnswers("이미 진행 중이다", "이미 진행 중이다", "그대로 둔다", "이슈를 분석한다")
+        assertAnswers("이미 분석 중입니다", "이미 분석 중입니다", "그대로 둔다", "이슈 분석을 접수했습니다")
     }
 
     @Test
@@ -234,7 +234,7 @@ class AnalyzeOnCommentTest(
         submitting.join()
 
         assertEquals(listOf("1|analyst|CANCELED", "1|analyst|QUEUED"), analyses())
-        assertAnswers("이슈를 분석한다")
+        assertAnswers("이슈 분석을 접수했습니다")
     }
 
     @Test
@@ -249,7 +249,7 @@ class AnalyzeOnCommentTest(
         repeat(2) { submitIssueRequests.execute() }
 
         assertEquals(listOf("1|second-analyst|QUEUED"), analyses())
-        assertAnswers("다른 에이전트가 분석하는 중이다", "`ade.default-analyst`")
+        assertAnswers("다른 에이전트가 이 이슈를 분석하고 있습니다", "`ade.default-analyst`")
     }
 
     @Test
