@@ -598,7 +598,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 - 작업은 실행을 시작할 때의 마지막 버전으로 실행한다. 어느 버전으로 실행했는지는 시도의 `agent`와 `agentVersion`에 남는다.
 - 실행기(`executor`)는 셋이다. 이미 등록한 이름의 실행기는 바꿀 수 없다(409). 맡긴 작업이 이름으로 마지막 버전을 쓰기 때문이다.
   - `CLAUDE_CLI`: 코드를 고치는 작업을 맡는다. 구독 `claude-subscription`과 `anthropic-api-key`를 쓸 수 있다.
-  - `CODEX_CLI`: 코드를 고치는 작업을 맡는다. `openai-api-key`만 쓸 수 있다. ChatGPT 구독으로는 실행하지 않는다. 서버가 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. `allowedTools`에는 [아래의 표기](#codex의-도구)만 적을 수 있다.
+  - `CODEX_CLI`: 코드를 고치는 작업을 맡는다. ChatGPT 구독 `codex-subscription`과 `openai-api-key`를 쓸 수 있다. 구독으로 실행해도 서버가 추정 비용을 계산하므로 모델의 가격이 설정 `ade.model-prices`에 있어야 한다. `allowedTools`에는 [아래의 표기](#codex의-도구)만 적을 수 있다.
   - `SPRING_AI`: 이슈를 읽기만 하는 [분석](#분석)을 맡는다. `anthropic-api-key`만 쓸 수 있다. `allowedTools`는 `list_files`, `read_file`, `search_text`, `read_issue` 가운데서 고른다. `CODEX_CLI`처럼 모델의 가격이 있어야 한다.
   - 도구나 가격이 맞지 않으면 422다.
 - 어느 구독이나 API key로 실행할지는 적지 않는다. 서버가 [자원](#자원)에서 실행기에 맞는 것을 쓴다. 맞는 자원이 없거나 그 예산이 한 번 실행할 만큼도 안 되면 422다.
@@ -622,7 +622,7 @@ curl localhost:8080/agents/kotlin-backend   # 그 에이전트의 모든 버전.
 | 맡는 일 | 등록하는 때 | 실행기와 모델 | 상한 |
 | --- | --- | --- | --- |
 | 작업 | Claude 구독이나 Anthropic의 API key가 있다 | `CLAUDE_CLI`, `claude-sonnet-5-6` | 60분, 5달러 |
-| 작업 | OpenAI의 API key만 있다 | `CODEX_CLI`, `gpt-6.2-sol` | 60분, 5달러 |
+| 작업 | ChatGPT 구독이나 OpenAI의 API key만 있다 | `CODEX_CLI`, `gpt-6.2-sol` | 60분, 5달러 |
 | 분석 | Anthropic의 API key가 있다 | `SPRING_AI`, `claude-sonnet-5-6` | 15분, 1달러 |
 
 도구는 기본값이고, 역할은 비워 둔다. 자원의 예산이 한 번 실행할 만큼도 안 되면 등록하지 못한다. 그래도 서버는 켜지고, 무엇이 없는지 로그와 화면에 나온다.
@@ -648,7 +648,7 @@ agent를 실행할 때 쓰는 구독과 API key를 등록한다. 맞지 않게 �
 ade:
   resources:
     - name: claude-main
-      type: claude-subscription   # claude-subscription, anthropic-api-key, openai-api-key
+      type: claude-subscription   # claude-subscription, anthropic-api-key, codex-subscription, openai-api-key
       credential: <token>         # 구독이면 아래의 setup-token, API key면 그 key
       max-utilization: 0.9        # 마지막으로 읽은 사용률이 이보다 크면 초기화될 때까지 새로 시작하지 않는다. 기본값이다.
     - name: anthropic-key
@@ -660,10 +660,14 @@ ade:
       type: openai-api-key
       credential: <key>
       budget-usd: 20
+    - name: chatgpt
+      type: codex-subscription
+      login-directory: /home/ade/codex-login   # credential 대신 서버에서 로그인한 폴더를 적는다. 아래의 "ChatGPT 구독으로 Codex 실행하기"
 ```
 
 - `type`마다 하나만 등록한다. 둘을 적으면 서버가 뜨지 않는다. 구독은 동시에 하나만 실행한다.
 - `CLAUDE_CLI`는 구독이 있으면 구독만 쓰고, 없으면 Anthropic의 API key를 쓴다. 구독이 한도에 걸려도 스스로 API key로 넘어가 돈을 쓰지 않고 기다린다. 넘어가게 하려면 Codex 에이전트를 `fallback`에 적는다.
+- `CODEX_CLI`도 같다. ChatGPT 구독(`codex-subscription`)이 있으면 구독만 쓰고, 없으면 OpenAI의 API key를 쓴다. 둘을 함께 적어도 구독이 한도에 걸렸을 때 API key로 넘어가지 않는다.
 - 쓸 수 있는 마지막 날(`last-day`)은 더는 보지 않는다. 적어 둔 파일로도 서버는 뜬다. 기간이 끝난 구독은 지운다. 그대로 두면 끝난 token으로 실행해 실패한다.
 - 실행하기 전에 자리와 예산을 예약한다. API key는 에이전트의 `budgetUsd`의 1.2배를 잡고, 끝나면 실제로 쓴 추정 비용으로 바꾼다. 금액 상한을 넘긴 것은 모델의 답을 받은 뒤에야 알기 때문이다. 쓴 양을 모르면(예: 실행 중에 서버가 강제로 꺼졌다, Codex를 도중에 멈췄다) 예약한 만큼 쓴 것으로 본다. agent를 띄우지 못했으면 빼지 않는다.
 - 자리나 예산이 없거나, 마지막으로 읽은 사용률이 `max-utilization`을 넘은 한도가 아직 초기화되지 않았으면 그 자원을 쓰지 않는다. 이어 맡을 에이전트(`fallback`)의 자원도 쓸 수 없으면 작업은 `QUEUED`로 기다린다. 자원마다의 이유와 다시 쓸 수 있는 시각은 `GET /tasks/<id>`의 `waiting`에서 본다. 에이전트의 `budgetUsd`가 커도 작업은 작업 하나(`task-budget-usd`)와 속한 목표에 남은 만큼으로 줄인 금액으로 예약하고, 이유도 그 금액으로 본다. 이유가 `BUDGET`이면 예산을 다 써 `budget-usd`를 올려야 하고, `RESERVED`면 다른 실행이 예약한 금액이 돌아오기를 기다리는 것이다. 화면은 예산을 다 쓴 에이전트를 자원이 없는 것과 갈라 말한다. 한도의 초기화 시각을 읽지 못했으면 한 시간 뒤로 본다.
@@ -672,6 +676,52 @@ ade:
 - 사용률은 구독으로 agent를 실행하는 중에만 읽을 수 있다. 그 구독을 다른 곳에서 함께 쓰면 실제보다 낮게 알고 시작할 수 있다.
 - 예산은 자원의 `name`으로 지금까지 쓴 것을 모두 더해 센다. 달마다 다시 시작하지 않는다. 더 쓰려면 `budget-usd`를 올린다. 이름을 바꾸면 0부터 센다.
 - `credential`은 DB와 로그에 남기지 않는다. `GET /resources`로 실행 중인 수, 남은 예산, 마지막으로 읽은 한도, 마지막으로 한도에 걸린 때를 본다.
+
+### ChatGPT 구독으로 Codex 실행하기
+
+OpenAI의 API key 없이 ChatGPT 유료 구독으로 Codex를 실행한다. 서버에서 한 번 로그인해 두면 서버가 그 로그인으로 agent를 띄운다. 로그인 정보는 서버의 폴더 하나에만 있고, 설정 파일과 DB, 로그에는 남지 않는다.
+
+1. 서버에서 로그인한다. terminal에 나온 주소를 아무 browser에서 열고 함께 나온 코드를 넣는다.
+
+   ```
+   sudo ade codex-login
+   ```
+
+   `deploy/install.sh`로 설치하지 않은 서버에서는 로그인 폴더를 직접 만들어 같은 일을 한다. 서버를 실행하는 사용자로 하고, 폴더는 그 사용자만 읽게 둔다.
+
+   ```
+   mkdir -p -m 700 ~/codex-login
+   docker run --rm -it --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+     --mount type=bind,src="$HOME/codex-login",dst=/home/agent/.codex --entrypoint codex ade-agent login --device-auth
+   ```
+
+2. 설정의 `ade.resources`에 로그인한 폴더를 적는다. `credential`은 적지 않는다.
+
+   ```yaml
+   - name: chatgpt
+     type: codex-subscription
+     login-directory: /home/ade/codex-login   # /로 시작하는 전체 경로
+   ```
+
+3. `sudo ade check`(직접 켜는 서버는 `./gradlew preflight`)로 로그인이 읽히는지 확인하고 서버를 다시 켠다. 점검은 로그인 파일이 있는지만 보고 모델을 부르지 않는다.
+
+그다음에는 실행기가 `CODEX_CLI`인 [에이전트](#에이전트)가 구독으로 실행된다. PR 리뷰를 Codex에 맡기려면 읽기 도구만 가진 `CODEX_CLI` 에이전트를 등록하고, 프로젝트의 **자동 병합** 화면에서 리뷰할 에이전트로 고른다.
+
+- **한 번에 하나만 실행한다.** 다른 구독과 같다.
+- **한도**: Codex가 알려 주는 5시간 한도와 주간 한도의 사용률을 읽는다. `max-utilization`을 넘었거나 한도에 걸리면 초기화 시각까지 기다린다. `GET /resources`와 화면에서 본다.
+- **상한**: 구독이라 쓴 만큼 돈이 나가지는 않지만, token 수와 `ade.model-prices`로 추정 비용을 계산해 에이전트의 `budgetUsd`와 [작업 하나의 상한](#작업-하나에-쓰는-돈)을 똑같이 적용한다. 그래서 에이전트의 모델이 `ade.model-prices`에 있어야 한다.
+- **로그인의 갱신**: 로그인의 접근 token에는 만료 시각이 있다. 서버는 실행하기 전에, 그 실행의 시간 상한 안에 만료되는지 본다. 그러면 agent와 별도로 띄운 container에서 Codex로 로그인을 갱신하고, 갱신한 로그인을 로그인 폴더에 남긴다. 서버가 직접 OpenAI의 로그인 서버를 부르지는 않는다.
+- **로그인이 없거나 갱신하지 못하면** agent를 띄우지 않고 시도를 `FAILED`로 끝낸다. 이유에 다시 로그인하라고 적는다. 1번을 다시 하면 서버를 다시 켜지 않아도 다음 실행부터 새 로그인을 쓴다. 로그인은 오래 쓰지 않았거나, 비밀번호를 바꿨거나, 같은 로그인 파일을 다른 곳에서도 써서 갱신 token이 바뀌면 끝난다. 이 로그인 폴더는 ADE만 쓰게 한다.
+- 로그인 폴더는 [백업](running.md#백업과-되살리기)에 넣지 않는다. 서버를 옮기면 다시 로그인한다.
+
+로그인 정보는 이렇게 다룬다.
+
+- 로그인 폴더는 agent의 container에 넣지 않는다. agent의 container에는 갱신 token을 뺀 사본만 넣는다. Codex가 그것을 읽은 뒤, 모델을 부르기 전에 서버가 지운다. 지우지 못하면 모델을 부르지 않는다. 그래서 agent가 실행하는 명령은 로그인 파일을 볼 수 없다.
+- Codex process의 memory와 환경 변수는 같은 container의 다른 process가 읽지 못한다. image에서 Codex 실행 파일의 읽기 권한을 빼, kernel이 열어 주지 않는다.
+- agent의 proxy는 모델을 부르는 `chatgpt.com`만 열고, 로그인을 갱신하는 주소는 열지 않는다. 접근 token이 새더라도 만료될 때까지만 쓸 수 있고 새로 받을 수는 없다.
+- 출력, 로그, DB, PR에 token이 섞이면 다른 인증 정보처럼 가리고, 바뀐 파일에 있으면 push하지 않는다.
+- **남는 위험**: agent는 실행하는 동안 구독으로 모델을 부를 수 있고, `chatgpt.com`에는 남의 계정으로도 글을 보낼 수 있다. 나쁜 지시를 따르는 agent가 코드를 내보내는 것은 다른 모델 API와 마찬가지로 막지 못한다. 서버의 root 권한이 있는 사람은 로그인 폴더를 읽을 수 있다.
+- OpenAI는 자동화에 API key를 권하고, ChatGPT 로그인은 믿을 수 있는 비공개 저장소의 자동화에만 쓰라고 안내한다([Codex 문서](https://learn.chatgpt.com/docs/auth/ci-cd-auth)). 공개 저장소에서는 남이 쓴 이슈와 PR이 agent에게 전달될 수 있어서다. ADE는 [권한이 있는 사람이 쓰거나 승인한 글만](#agent를-실행할-환경) agent에게 보여 주지만, 공개 저장소에 쓸지는 이 안내를 보고 정한다.
 
 ### 작업 하나에 쓰는 돈
 
@@ -693,7 +743,7 @@ docker compose -f docker/compose.yml build agent proxy  # JDK 21, git, Claude Co
 docker compose -f docker/compose.yml up -d --wait       # agent의 network와 허용한 주소만 이어 주는 proxy. MySQL도 함께 뜬다.
 ```
 
-구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`에 자원의 `credential`로 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다.
+Claude 구독으로 실행하려면 1년 동안 쓰는 token을 만든다. 화면에 나온 주소를 browser에서 열어 로그인하면 terminal에 token이 나온다. `ade-local.yml`에 자원의 `credential`로 적는다. 서버는 이 값을 agent의 container에 환경 변수로만 넘긴다. ChatGPT 구독은 token을 적지 않고 [서버에서 로그인한다](#chatgpt-구독으로-codex-실행하기).
 
 ```
 docker run --rm -it ade-agent claude setup-token
@@ -704,7 +754,7 @@ container에서 보이는 것과 할 수 있는 것은 이렇다.
 - **파일**: 그 작업의 작업 공간만 고칠 수 있다. 서버의 clone, GitHub token, Docker socket은 없다. `git status`와 `git diff`는 시작한 commit 하나만 든 별도의 저장소로 된다.
 - **network**: [`docker/proxy/allowed-hosts.txt`](../docker/proxy/allowed-hosts.txt)의 주소만 연결된다. 저장소에 [`allowed-hosts`](#실행-환경)를 적었으면 그 목록 대신 모델 API와 적은 주소만이다. 부탁한 주소와 TLS에서 대는 이름(SNI)을 모두 본다. 이 컴퓨터에서 도는 다른 서버에도 연결되지 않는다. 거절한 연결은 `docker logs ade-proxy`에서 본다. `allowed-hosts`를 적은 저장소의 proxy는 `ade-proxy-1a2b3c4d5e6f`처럼 따로 있다.
 - **작업 사이에 남는 것**: 받은 라이브러리만 volume(`ade-gradle-caches`, `ade-gradle-wrapper`, 다른 도구의 것은 `ade-gradle-downloads`)에 남아 다음 작업이 함께 쓴다. [실행 환경](#실행-환경)을 따로 적은 저장소의 volume은 `ade-gradle-1a2b3c4d5e6f-downloads`처럼 따로다. 검증은 agent가 바꿔 두었을지 모르는 것을 쓰지 않게 따로 받아 둔다(`ade-gradle-check-caches`처럼 `check`가 붙는다). 함께 실행하는 작업은 volume을 나눠 쓰지 않는다. 둘째부터 `ade-gradle-2-caches`처럼 따로 만들고, 처음에는 거기에 다시 받는다. `mvn install`이나 `publishToMavenLocal`로 넣은 것은 다음 container를 띄울 때 지운다. 홈 폴더의 나머지는 container와 함께 사라진다.
-- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고, 다음 작업의 agent가 쓸 받아 둔 라이브러리를 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 라이브러리를 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`, npm registry처럼 누구나 올릴 수 있는 곳에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
+- **남는 위험**: agent는 자기가 쓰는 token을 읽을 수 있고(ChatGPT 구독의 로그인은 [읽지 못하게 한다](#chatgpt-구독으로-codex-실행하기)), 다음 작업의 agent가 쓸 받아 둔 라이브러리를 바꿀 수 있다. 검증도 agent가 고친 코드를 실행하므로, 그 코드가 다음 검증이 쓸 라이브러리를 바꾸는 것은 막지 못한다. 그런 코드는 PR에 보인다. 허용한 주소 가운데 모델 API와 `github.com`, npm registry처럼 누구나 올릴 수 있는 곳에는 남의 계정으로도 글을 올릴 수 있어, 나쁜 지시를 따르는 agent가 token이나 코드를 내보내는 것까지는 막지 못한다. 믿는 저장소의 작업만 맡긴다.
 - **agent에게 보여 주는 글**: 저장소에 권한이 있는 사람이 쓴 이슈와 댓글, 그리고 그런 사람이 [`ade` 라벨](#ade-라벨로-이슈-맡기기)로 승인한 외부인의 이슈만이다. 그 안에서도 GitHub의 화면에 보이지 않는 HTML 주석은 뺀다. 남의 글을 옮겨 붙였을 때 모르는 지시가 넘어가지 않게 한다. 링크의 주소처럼 화면에 드러나지 않는 다른 곳의 글은 남고, 표 안의 주석도 남을 때가 있다. CI의 결과와 로그는 이 저장소의 branch에서 돈 것만 본다.
 - 대상 저장소에 든 Claude Code와 Codex의 설정(hook, MCP 서버, 환경 변수, 허용 명령)은 쓰지 않는다. `CLAUDE.md`와 `AGENTS.md`는 prompt가 읽으라고 시킨다.
 - 한 컴퓨터에서 서버를 둘 이상 띄우면 `ade.container.gradle-volume`을 서로 다르게 적는다. 함께 실행하는 container의 volume에는 이름 뒤에 `-2`처럼 번호가 붙으므로, 번호나 `-check`만 다른 이름은 쓰지 않는다. Gradle은 container 여럿이 cache 하나를 동시에 쓰는 것을 지원하지 않는다.

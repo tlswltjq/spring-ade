@@ -81,6 +81,8 @@ class PreflightTest(
                     AdeProperties.Resource("claude-main", ResourceType.CLAUDE_SUBSCRIPTION, ""),
                     AdeProperties.Resource("key", ResourceType.ANTHROPIC_API_KEY, "wrapped\ntoken", budgetUsd = BigDecimal.ONE),
                     AdeProperties.Resource("no-budget", ResourceType.ANTHROPIC_API_KEY, "key"),
+                    AdeProperties.Resource("chatgpt", ResourceType.CODEX_SUBSCRIPTION, "token-in-settings", loginDirectory = Path.of("relative/login")),
+                    AdeProperties.Resource("openai", ResourceType.OPENAI_API_KEY, loginDirectory = Path.of("/home/ade/codex-login"), budgetUsd = BigDecimal.ONE),
                 ),
                 github = AdeProperties.GitHub(token = " "),
                 workspace = workspace,
@@ -95,6 +97,8 @@ class PreflightTest(
                 "FAIL 자원 claude-main의 credential이 비어 있습니다.",
                 "FAIL 자원 key의 credential에 빈칸, 줄바꿈이나 쓸 수 없는 글자가 있습니다.",
                 "FAIL 자원 no-budget: API key에는 0보다 큰 budget-usd를 적어야 합니다.",
+                "FAIL 자원 chatgpt: codex-subscription에는 credential을 적지 않습니다. 서버에서 로그인한 폴더를 login-directory에 적습니다.",
+                "FAIL 자원 openai: login-directory는 codex-subscription에만 적습니다.",
                 "FAIL ade.github.token을 적어야 합니다. 작업을 접수만 하려면 ade.worker.enabled를 false로 둡니다.",
                 "WARN ade.default-agent가 없습니다. 작업을 맡길 때마다 agent를 적어야 합니다.",
             ),
@@ -308,7 +312,7 @@ class PreflightTest(
     @Test
     @DisplayName("container가 적지 않은 값은 통과로 보지 않는다")
     fun distrustsMissingValues() {
-        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.claude" to "200 404", "allowed.codex" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
+        val good = mapOf("version.claude" to "2.1", "version.codex" to "codex-cli 0.1", "git" to "?? created.txt", "cache" to "ok", "allowed.https://api.anthropic.com" to "200 404", "allowed.https://api.openai.com" to "200 421", "denied" to "403 403", "behind" to "200 200", "disguised" to "200 000", "direct" to "closed", "host" to "closed", "socket" to "none")
         val disguise: Disguise? = Disguise.of(testRuntime())
         fun findings(values: Map<String, String>, disguise: Disguise?): List<Finding> {
             temp.resolve("created.txt").writeText("from container\n")
@@ -328,8 +332,14 @@ class PreflightTest(
         assertEquals(listOf(1, 2), listOf(disguise, Disguise.of(AgentRuntime("image", allowedHosts = setOf("proxy.golang.org")))).map { type -> findings(good, type).count { it.level == Level.WARN } })
         // 인터넷이 안 되면 proxy가 200으로 답해도 통과가 아니다.
         assertTrue(failures(good + ("behind" to "200 000")).single().contains("확인하지 못했습니다"))
-        assertTrue(failures(good + ("allowed.claude" to "200 000")).single().contains("연결하지 못했습니다"))
-        assertTrue(failures(good + ("allowed.claude" to "403 000")).single().contains("막고 있습니다"))
+        assertTrue(failures(good + ("allowed.https://api.anthropic.com" to "200 000")).single().contains("연결하지 못했습니다"))
+        assertTrue(failures(good + ("allowed.https://api.anthropic.com" to "403 000")).single().contains("막고 있습니다"))
+
+        // Codex를 API key와 ChatGPT 구독으로 함께 쓰면 부르는 곳을 따로 본다. CLI는 한 번만 적는다.
+        temp.resolve("created.txt").writeText("from container\n")
+        val both: List<Finding> = ProbeResult("ade-agent", "ade-proxy", disguise, listOf(AgentCli.CODEX_CHATGPT, AgentCli.CODEX), good + ("allowed.https://chatgpt.com" to "403 000"), temp).findings()
+        assertEquals(listOf("proxy가 모델 API(https://chatgpt.com)를 막고 있습니다."), both.filter { it.level == Level.FAIL }.map { it.message })
+        assertEquals(1, both.count { "Codex 0.1" in it.message })
     }
 
     @Test
@@ -341,6 +351,7 @@ class PreflightTest(
         assertEquals(listOf(AgentCli.CLAUDE), clis(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY))
         assertEquals(listOf(AgentCli.CODEX), clis(ResourceType.OPENAI_API_KEY))
         assertEquals(listOf(AgentCli.CLAUDE, AgentCli.CODEX), clis(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.OPENAI_API_KEY))
+        assertEquals(listOf(AgentCli.CODEX_CHATGPT, AgentCli.CODEX), clis(ResourceType.CODEX_SUBSCRIPTION, ResourceType.OPENAI_API_KEY))
     }
 
     private fun check(properties: AdeProperties): List<String> {

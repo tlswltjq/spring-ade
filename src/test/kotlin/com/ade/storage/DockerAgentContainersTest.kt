@@ -13,6 +13,7 @@ import com.ade.testContainerSettings
 import com.ade.testRuntime
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -204,6 +205,31 @@ class DockerAgentContainersTest(
             assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
             assertEquals("s3cret\n", container.process.inputStream.bufferedReader().readText())
         }
+    }
+
+    @Test
+    @DisplayName("시작할 때만 읽는 파일은 그 container의 폴더로만 넘어간다. 서버가 지우면 container에서도 사라지고, 닫으면 남지 않는다")
+    fun passesStartupFiles() {
+        val script = "cat /home/agent/.codex/auth.json; echo; read line; cat /home/agent/.codex/auth.json 2>&1; touch /home/agent/.codex/written && echo writable"
+        val startup = StartupFiles("/home/agent/.codex", mapOf("auth.json" to "s3cret"))
+        containers.start(attempt("att_1"), workspace, testRuntime(), listOf("bash", "-c", script), startupFiles = startup).use { container ->
+            val output = container.process.inputStream.bufferedReader()
+            assertFalse(container.process.info().commandLine().orElse("").contains("s3cret"))
+            assertEquals("s3cret", output.readLine())
+            // 이 컴퓨터의 다른 사용자는 읽지 못한다.
+            val file: Path = temp.resolve("ade/containers/ade-att_1/startup/auth.json")
+            assertEquals(listOf("rwx------", "rw-------"), listOf(file.parent, file).map { PosixFilePermissions.toString(Files.getPosixFilePermissions(it)) })
+
+            container.removeStartupFiles()
+            container.process.outputStream.apply { write("go\n".toByteArray()) }.flush()
+
+            assertTrue(output.readLine().contains("No such file or directory"))
+            // Codex는 이 폴더에 자기 파일을 쓴다.
+            assertEquals("writable", output.readLine())
+            // 이미 지운 것을 다시 지워도 된다.
+            container.removeStartupFiles()
+        }
+        assertFalse(temp.resolve("ade/containers/ade-att_1").exists())
     }
 
     @Test

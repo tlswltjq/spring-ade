@@ -8,6 +8,7 @@ import com.ade.domain.AnalysisLimits
 import com.ade.domain.AnthropicConnection
 import com.ade.domain.BuiltInSetups
 import com.ade.domain.Check
+import com.ade.domain.CodexLoginSettings
 import com.ade.domain.CommitAuthors
 import com.ade.domain.ContainerSettings
 import com.ade.domain.DefaultAgents
@@ -29,6 +30,7 @@ import com.ade.domain.RecoveryPolicy
 import com.ade.domain.RequestPolicy
 import com.ade.domain.ResourceCredentials
 import com.ade.domain.ResourceType
+import com.ade.domain.RotatingSecrets
 import com.ade.domain.ServerSecrets
 import com.ade.domain.SetupProfiles
 import com.ade.domain.StarterAgents
@@ -39,6 +41,7 @@ import com.ade.domain.UnlinkedCommitAuthors
 import com.ade.domain.WebhookSecret
 import com.ade.domain.WorkspaceRoot
 import com.ade.domain.readPrivateKey
+import java.nio.file.Path
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -122,9 +125,29 @@ class AdeConfiguration {
         return FlywayConfigurationCustomizer { }
     }
 
+    // rotating은 서버에서 로그인한 자원의 token이다(CodexLogins). 설정에 없고 갱신하면 바뀐다.
     @Bean
-    fun resourceCredentials(properties: AdeProperties): ResourceCredentials =
-        ResourceCredentials(properties.resources.associate { it.name to it.credential })
+    fun resourceCredentials(properties: AdeProperties, rotating: List<RotatingSecrets>): ResourceCredentials =
+        ResourceCredentials(configuredCredentials(properties)) { rotating.flatMap { it.find() } }
+
+    // 설정에 적은 인증 정보. 로그인 폴더를 쓰는 자원에는 없다.
+    fun configuredCredentials(properties: AdeProperties): Map<String, String> =
+        properties.resources.filter { it.type != ResourceType.CODEX_SUBSCRIPTION }.associate { resource ->
+            require(resource.loginDirectory == null) { "자원 ${resource.name}: login-directory는 codex-subscription에만 적습니다." }
+            resource.name to requireNotNull(resource.credential) { "자원 ${resource.name}의 credential이 없습니다." }
+        }
+
+    @Bean
+    fun codexLoginSettings(properties: AdeProperties): CodexLoginSettings = CodexLoginSettings(
+        properties.resources.filter { it.type == ResourceType.CODEX_SUBSCRIPTION }.associate { resource ->
+            // token은 설정이 아니라 로그인 폴더에 있다. 여기에 적어도 쓰지 않으므로, 잘못 적은 것을 알린다.
+            require(resource.credential == null) { "자원 ${resource.name}: codex-subscription에는 credential을 적지 않습니다. 서버에서 로그인한 폴더를 login-directory에 적습니다." }
+            val directory: Path = requireNotNull(resource.loginDirectory) { "자원 ${resource.name}: codex-subscription에는 서버에서 로그인한 폴더를 login-directory에 적어야 합니다." }
+            require(directory.isAbsolute) { "자원 ${resource.name}의 login-directory는 /로 시작하는 전체 경로로 적습니다." }
+            resource.name to directory.normalize()
+        },
+        properties.container.image,
+    )
 
     // 화면에 보여 주거나 GitHub 이슈로 등록할 글에서 가릴 것. App이 받는 token은 바뀌므로 모양으로 찾는다.
     @Bean
