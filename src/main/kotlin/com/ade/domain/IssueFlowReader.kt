@@ -1,6 +1,7 @@
 package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
+import com.ade.storage.InquiryRepository
 import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
@@ -16,6 +17,7 @@ class IssueFlowReader(
     private val issueFlowRepository: IssueFlowRepository,
     private val issueTriageRepository: IssueTriageRepository,
     private val issueAssignmentRepository: IssueAssignmentRepository,
+    private val inquiryRepository: InquiryRepository,
     private val issueTitles: IssueTitles,
     private val triageAgentChooser: TriageAgentChooser,
     private val triageLimits: TriageLimits,
@@ -27,12 +29,13 @@ class IssueFlowReader(
         val numbers: List<Int> = (triages.keys + assignedNumbers).sortedDescending().take(IssueFlow.MAX_RECENT)
         val titles: Map<Int, String> = issueTitles.findAll(project.ref, numbers)
         val assignments: Map<Int, IssueAssignment> = issueAssignmentRepository.findLatest(project.id, numbers)
+        val questions: Map<Int?, InquiryId> = inquiryRepository.findOpenTriages(project.id).associate { it.issueNumber to it.id }
         val tasks: Map<Int, TaskId> = issueAssignmentRepository.findLatestTasks(project.id, numbers)
         return IssueFlow(
             project = project,
             policy = issueFlowRepository.findPolicy(project.id),
             obstacle = triageAgentChooser.findObstacle(project),
-            recent = numbers.map { TriagedIssue(it, triages[it], titles[it], assignments[it], tasks[it]) },
+            recent = numbers.map { TriagedIssue(it, triages[it], titles[it], assignments[it], tasks[it], questions[it]) },
             startedLastDay = issueTriageRepository.countStartedSince(project.id, Instant.now(clock).minus(DAY)),
             perDay = triageLimits.perDay,
         )

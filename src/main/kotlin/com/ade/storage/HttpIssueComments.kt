@@ -44,10 +44,15 @@ class HttpIssueComments(
                 number++
             }
         } while (page.size == PAGE_SIZE)
-        return found.values.map {
-            val author = IssueAuthor(it.user?.login ?: "ghost", it.authorAssociation, it.user?.id)
-            PostedComment(it.issueUrl.substringAfterLast('/').toInt(), it.isPullRequest, Remark(it.htmlUrl, author, it.body.orEmpty(), it.createdAt), it.updatedAt)
-        }
+        return found.values.map(::toPosted)
+    }
+
+    override fun findOn(repository: RepositoryRef, number: Int): List<PostedComment> =
+        callGitHub { gitHub.open(repository).rest.getAll("/issues/$number/comments", LIST) }.map(::toPosted)
+
+    private fun toPosted(json: CommentJson): PostedComment {
+        val author = IssueAuthor(json.user?.login ?: "ghost", json.authorAssociation, json.user?.id)
+        return PostedComment(json.issueUrl.substringAfterLast('/').toInt(), json.isPullRequest, Remark(json.htmlUrl, author, json.body.orEmpty(), json.createdAt), json.updatedAt)
     }
 
     override fun currentTime(repository: RepositoryRef): Instant = callGitHub {

@@ -65,6 +65,7 @@ class IssueTriage(
 
     companion object {
         const val TURNED_OFF = "이슈 자동 처리를 꺼서 분류하지 않았습니다."
+        const val ARCHIVED = "답변을 기다리는 사이에 프로젝트를 보관했습니다."
     }
 }
 
@@ -89,6 +90,8 @@ class TriageResult(
     val reason: String,
     // 중복이면 그 이슈의 번호.
     val duplicateOf: Int? = null,
+    // 사람이 답해야 할 때 고를 것. 첫 번째가 추천이다. 질문(Inquiry)에만 저장하므로, 저장한 분류를 읽으면 비어 있다.
+    val options: List<String> = emptyList(),
 ) {
     init {
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
@@ -98,8 +101,11 @@ class TriageResult(
     companion object {
         const val REPORT_TITLE = "### 분류 결과:"
 
-        // 분류한 결과를 알리는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
-        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply
+        // 분류하다가 담당자에게 묻는 댓글에 적는 말.
+        const val QUESTION_NOTICE = "답변을 받으면 이슈를 다시 분류합니다."
+
+        // 분류한 결과를 알리거나 분류하다가 묻는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
+        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply || QUESTION_NOTICE in reply
     }
 }
 

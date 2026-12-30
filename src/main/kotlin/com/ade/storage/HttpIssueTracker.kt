@@ -8,6 +8,7 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueText
 import com.ade.domain.IssueTracker
+import com.ade.domain.LabelChange
 import com.ade.domain.Labeler
 import com.ade.domain.OpenIssue
 import com.ade.domain.RepositoryRef
@@ -52,11 +53,13 @@ class HttpIssueTracker(
         toOpenIssues(repository, found.filter { it.pullRequest == null }.distinctBy { it.number })
     }
 
-    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = readIssue(repository, number)?.takeIf { it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
+    override fun find(repository: RepositoryRef, number: Int): OpenIssue? = readIssue(repository, number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
 
-    override fun findAuthor(repository: RepositoryRef, number: Int): IssueAuthor? = readIssue(repository, number)?.let { toOpenIssues(repository, listOf(it)).single().author }
+    override fun findAuthor(repository: RepositoryRef, number: Int): IssueAuthor? = readIssue(repository, number)?.takeIf { it.pullRequest == null }?.let { toOpenIssues(repository, listOf(it)).single().author }
 
-    // PR이면 null이다.
+    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? = readIssue(repository, number)?.takeIf { it.state == "open" }?.labels?.map { labelName(it) }?.toSet()
+
+    // PR도 이슈로 읽힌다. 없으면 null이다.
     private fun readIssue(repository: RepositoryRef, number: Int): IssueJson? = call(repository) { rest ->
         val issue: IssueJson? = rest.get().uri("/issues/$number").exchange { _, response ->
             when (response.statusCode.value()) {
@@ -67,7 +70,7 @@ class HttpIssueTracker(
         }
         // 저장소의 이름이 바뀌었거나 볼 권한을 잃어도 같은 응답이 온다. 이슈가 없는 것으로 보면 안 된다.
         if (issue == null) rest.checkRepository()
-        issue?.takeIf { it.pullRequest == null }
+        issue
     }
 
     override fun findReadme(repository: RepositoryRef): String? = call(repository) { rest ->
@@ -115,14 +118,34 @@ class HttpIssueTracker(
         }
     }
 
+    override fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int> = call(repository) { rest ->
+        val found: MutableSet<Int> = mutableSetOf()
+        var number = 1
+        do {
+            val page: List<IssueJson> = rest.getPage("/issues?state=open&labels={label}&", number, ISSUES, label.text)
+            found += page.filter { issue -> issue.labels.any { label.matches(labelName(it)) } }.map { it.number }
+            number++
+        } while (page.size == PAGE_SIZE && number <= MAX_READS)
+        found
+    }
+
+    override fun findLabelChange(repository: RepositoryRef, number: Int, label: IssueLabel): LabelChange? = call(repository) { rest ->
+        rest.findLastChange(number, label)?.let {
+            LabelChange(it.event == "labeled", it.actor?.login ?: "ghost", it.actor?.id, isServer = it.actor != null && isServer(it.actor, it.app), isBot = it.actor?.isBot == true, it.createdAt)
+        }
+    }
+
     override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? = call(repository) { rest ->
-        val last: EventJson? = rest.readNewestEvents(number).firstOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
+        val last: EventJson? = rest.findLastChange(number, label)
         last?.takeIf { it.event == "labeled" }?.let { Labeler(it.actor?.login ?: "ghost", isServer = it.actor != null && isServer(it.actor, it.app), it.createdAt) }
     }
 
     override fun wasRemoved(repository: RepositoryRef, number: Int, label: IssueLabel): Boolean = call(repository) { rest ->
         rest.readNewestEvents(number).any { it.event == "unlabeled" && label.matches(it.label?.name.orEmpty()) }
     }
+
+    private fun RestClient.findLastChange(number: Int, label: IssueLabel): EventJson? =
+        readNewestEvents(number).firstOrNull { (it.event == "labeled" || it.event == "unlabeled") && label.matches(it.label?.name.orEmpty()) }
 
     override fun canWrite(repository: RepositoryRef, login: String): Boolean = call(repository) { rest ->
         rest.get().uri("/collaborators/{login}/permission", login).exchange { _, response ->
@@ -133,6 +156,22 @@ class HttpIssueTracker(
                 else -> throw response.failure()
             }
         }
+    }
+
+    // 담당자가 될 수 없는 계정은 GitHub가 오류 없이 뺀다. 응답의 담당자 목록에 있는지로 확인한다.
+    override fun assign(repository: RepositoryRef, number: Int, login: String): Boolean = call(repository) { rest ->
+        val assigned: Boolean? = rest.post().uri("/issues/$number/assignees").contentType(MediaType.APPLICATION_JSON).body(mapOf("assignees" to listOf(login))).exchange { _, response ->
+            when (response.statusCode.value()) {
+                201 -> response.bodyTo(AssignedJson::class.java)?.assignees.orEmpty().any { it.login.equals(login, ignoreCase = true) }
+                // 담당자를 더 지정할 수 없는 이슈다. 다시 해도 같으므로 지정하지 못했다고 알린다.
+                422 -> false
+                in MISSING -> null
+                else -> throw response.failure()
+            }
+        }
+        // 이슈가 없을 때와 저장소를 볼 수 없을 때의 상태 코드가 같다.
+        if (assigned == null) rest.checkRepository()
+        assigned == true
     }
 
     // 다른 저장소의 이슈가 막고 있을 수도 있다. 그 번호도 함께 돌려준다.
@@ -267,6 +306,8 @@ class HttpIssueTracker(
         @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
         @param:JsonProperty("performed_via_github_app") val app: AppJson?,
     )
+
+    private class AssignedJson(val assignees: List<UserJson>?)
 
     private class UserJson(val login: String, val id: Long?, val type: String?) {
         val isBot: Boolean get() = type == "Bot"

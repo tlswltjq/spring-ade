@@ -17,18 +17,22 @@ class TriageAnswerReader(
         val kind: IssueLabel = IssueLabel.KINDS.find { it.name == text(json, "kind") } ?: reject("kind의 값이 올바르지 않습니다.")
         val grade: MergeGrade = MergeGrade.entries.find { it.name == text(json, "grade") } ?: reject("grade의 값이 올바르지 않습니다.")
         val decision: TriageDecision = TriageDecision.entries.find { it.name == text(json, "decision") } ?: reject("decision의 값이 올바르지 않습니다.")
-        val reason: String = clean(text(json, "reason").orEmpty())
+        val reason: String = clean(text(json, "reason").orEmpty(), MAX_REASON_LENGTH)
         if (reason.isEmpty()) reject("reason이 비어 있습니다.")
         val duplicateOf: Int? = if (decision == TriageDecision.DUPLICATE) json.get("duplicateOf")?.takeIf { it.isInt }?.intValue() ?: reject("중복된 이슈의 번호가 없습니다.") else null
         if (duplicateOf != null && duplicateOf !in known) reject("목록에 없는 이슈를 중복이라고 했습니다.")
-        return TriageResult(kind, grade, decision, reason, duplicateOf)
+        return TriageResult(kind, grade, decision, reason, duplicateOf, if (decision.needsPerson) options(json) else emptyList())
     }
+
+    // 선택지는 없어도 된다. 읽을 수 없는 것은 빼고 나머지를 쓴다.
+    private fun options(json: JsonNode): List<String> = json.get("options")?.takeIf { it.isArray }?.toList().orEmpty()
+        .filter { it.isString }.map { clean(it.stringValue(), MAX_OPTION_LENGTH).replace(LIST_MARKS, "").replace(BACKTICKS, "`") }.filter { it.isNotEmpty() }.distinct().take(InquiryContent.MAX_OPTIONS)
 
     private fun text(json: JsonNode, name: String): String? = json.get(name)?.takeIf { it.isString }?.stringValue()
 
     // 이슈는 누구나 쓸 수 있고 모델은 그 글을 옮길 수 있다. 공개 댓글로 다른 사람을 부르거나, 링크와 이미지를 보여 주거나, 다른 글처럼 보이지 않게 한다.
     // 글자를 없애기만 하는 것을 먼저 하고, 그 뒤로는 빈칸으로 바꾼다. 뒤에서 글자를 없애면 앞뒤가 이어져 새 링크가 생길 수 있다.
-    private fun clean(reason: String): String = reason.take(MAX_REASON_LENGTH * 4).visibleText()
+    private fun clean(text: String, limit: Int): String = text.take(limit * 4).visibleText()
         .replace(REMOVED, "")
         .replace(CONTROLS, " ")
         .replace(ENTITY, "& $1 ")
@@ -37,12 +41,17 @@ class TriageAnswerReader(
         .replace(MARKUP, " ")
         .replace(SPACES, " ")
         .trim()
-        .let { if (it.length <= MAX_REASON_LENGTH) it else it.take(MAX_REASON_LENGTH).dropLastWhile { last -> last.isHighSurrogate() }.trimEnd() + "…" }
+        .let { if (it.length <= limit) it else it.take(limit).dropLastWhile { last -> last.isHighSurrogate() }.trimEnd() + "…" }
 
     private fun reject(reason: String): Nothing = throw MalformedTriageException(reason)
 
     companion object {
         const val MAX_REASON_LENGTH = 500
+        const val MAX_OPTION_LENGTH = 200
+
+        // 선택지는 번호가 붙은 목록으로 보여 준다. 모델이 붙인 번호와, 목록 안에서 제목이나 code block이 되는 표시를 뺀다.
+        private val LIST_MARKS = Regex("^(?:(?:\\d{1,2}[.)]|[-+]|#{1,6})\\s+)+")
+        private val BACKTICKS = Regex("`{2,}")
 
         // 멘션의 표시, 화면에 보이지 않아 글자 사이에 끼울 수 있는 글자, 반쪽만 남은 이모지.
         private val REMOVED = Regex("[@＠\\p{Cf}\\p{Co}\\p{Cs}]")

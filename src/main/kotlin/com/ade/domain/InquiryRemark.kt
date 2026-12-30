@@ -53,13 +53,22 @@ sealed class InquiryRemark {
         // 답으로 쓴 글에서 앞의 "Q12"를 뺀 것.
         fun textOf(remark: Remark): String = read(remark).let { text -> NAMED.find(text)?.let { textAfter(it, text) } ?: text }
 
+        // email로 답해 뒤에 붙은 글을 뺀 것. 명령어 없이 쓴 답을 읽을 때 쓴다(AnswerComment).
+        fun bodyOf(remark: Remark): String = QuotedMail.remove(remark.text)
+
+        // 글이 "Q12"로 시작하면 그 번호와 나머지 글. 아니면 null이다. 너무 큰 번호는 없는 질문이다.
+        fun splitLabel(text: String): Pair<Long, String>? = NAMED.find(text)?.let { (it.groupValues[1].toLongOrNull() ?: Long.MAX_VALUE) to textAfter(it, text) }
+
+        // 끝에 붙은 서명을 뗀 것. 기울임꼴로만 쓴 줄도 서명으로 보므로, 번호만 쓴 답인지 볼 때만 쓴다.
+        fun withoutAnySignature(text: String): String = cutSignature(text) { ITALIC.matches(it) || GENERATED.matches(it) }
+
         // Claude Code가 붙인 서명을 뗀 것. 다른 글에 옮겨 적을 때 쓴다. 다른 줄은 서명처럼 보여도 하려던 말일 수 있어 둔다.
         fun withoutSignature(text: String): String = cutSignature(text) { GENERATED.matches(it) }
 
         // 번호만 쓴 답이면 뒤에 붙은 서명을 뗀다. 두면 고른 것이 아니라 글로 읽는다. "---" 아래에 조건을 덧붙인 것일 수도 있어, 서명처럼 보이는 것만 뗀다. 글로 쓴 답은 그대로 둔다.
         private fun read(remark: Remark): String {
-            val text: String = QuotedMail.remove(remark.text)
-            return cutSignature(text) { ITALIC.matches(it) || GENERATED.matches(it) }.takeIf { CHOICE.matches(it) } ?: text
+            val text: String = bodyOf(remark)
+            return withoutAnySignature(text).takeIf { CHOICE.matches(it) } ?: text
         }
 
         // 끝에 있는, "---" 아래에 서명만 있는 것을 뗀다. Claude Code의 것은 "---"가 없어도 뗀다. 댓글은 6만 자까지 쓸 수 있어 줄마다 따로 읽는다.

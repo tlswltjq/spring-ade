@@ -177,7 +177,7 @@ class GoalPlanPromptWriter(
     private fun StringBuilder.appendAnswers(answers: List<GoalAnswer>) {
         val answered: List<GoalAnswer> = answers.filter { it.answer != null }
         if (answered.isEmpty()) return
-        appendLine("# 사람의 답\n\n전에 물은 것에 사람이 답한 것이다. 물은 차례대로다. 지시와 다르면 답을 따르고, 답끼리 다르면 나중의 것을 따른다.\n")
+        appendLine("# 사람의 답\n\n전에 물은 것에 사람이 답한 것이다. 물은 차례대로다. 지시와 다르면 답을 따르고, 답끼리 다르면 나중의 것을 따른다. 마지막 답이 목표를 멈추거나 보류하라는 뜻으로 보이면, 새 이슈를 내지 말고 멈출지 묻는다.\n")
         // 물음은 나누는 agent가 쓴 것일 수 있다. 줄을 바꿔 사람의 답처럼 적지 못하게 한 줄로 만든다.
         answered.forEach { appendLine("- 물음: ${it.question.trim().replace(BLANKS, " ")}\n  답(${it.answeredAt}): ${indented(checkNotNull(it.answer))}") }
         appendLine()
