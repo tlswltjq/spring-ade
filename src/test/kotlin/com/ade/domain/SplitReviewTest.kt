@@ -39,7 +39,7 @@ class SplitReviewTest {
         assertEquals(listOf(5, 4, 3), calls.map { it.assignment.agent.profile.budgetUsd.toInt() })
         assertTrue("구현 확인" in calls.last().prompt && "확인했습니다." in calls.last().prompt)
         assertEquals(3L, result.usage!!.models.single().inputTokens)
-        assertEquals(BigDecimal(3), result.usage!!.models.single().estimatedCostUsd)
+        assertEquals(BigDecimal(3), result.usage.models.single().estimatedCostUsd)
         assertEquals(MergeGrade.T3, MergeVerdict.read(result.finalResponse).grade)
         assertEquals(FixResult.APPROVED, MergeVerdict.read(result.finalResponse).result)
     }
@@ -74,6 +74,26 @@ class SplitReviewTest {
             AgentResult(AgentOutcome.SUCCEEDED, pass, usage = spent)
         }
         assertEquals(AgentOutcome.BUDGET_EXCEEDED, result.outcome)
+    }
+
+    @Test
+    fun requiresSuccessfulSummary() {
+        val result = run {
+            if (it.prompt.startsWith("종합")) AgentResult(AgentOutcome.TIMED_OUT)
+            else AgentResult(AgentOutcome.SUCCEEDED, pass, usage = usage)
+        }
+        assertEquals(AgentOutcome.TIMED_OUT, result.outcome)
+        assertEquals(2L, result.usage!!.models.single().inputTokens)
+    }
+
+    @Test
+    fun respectsCancellationBetweenParts() {
+        val result = run {
+            assertEquals("구현", it.prompt)
+            it.cancel.send()
+            AgentResult(AgentOutcome.SUCCEEDED, pass, usage = usage)
+        }
+        assertEquals(AgentOutcome.CANCELED, result.outcome)
     }
 
     @Test
