@@ -111,10 +111,10 @@ class AutoMergeRules(
         private const val MAX_PATH_LENGTH = 200
 
         // 리뷰하는 agent의 prompt에 들어간다.
-        private const val MAX_PATCH_LENGTH = 100_000
+        const val MAX_PATCH_LENGTH = 100_000
         const val TOO_LONG = "변경 내용이 너무 많아 리뷰할 수 없습니다."
 
-        fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
+        fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.any { it.patch.orEmpty().length > MAX_PATCH_LENGTH }
     }
 }
 
