@@ -869,6 +869,30 @@ ade:
 - 무엇을 바꾸는 요청에는 CSRF token도 있어야 한다. 화면의 form에는 들어 있다. JSON으로 부르면 `GET /api/v1/session`이 알려 주는 header의 이름과 token을 같은 session의 cookie와 함께 보낸다. 없으면 403(`ADE-053`)이다.
 - 로그인과 GitHub의 사용자 token은 서버의 memory에만 있다. 로그아웃하거나, 화면을 닫고 30분이 지나거나, 서버를 끄면 사라진다. token의 기한(8시간)이 지나면 서버가 새로 받는다.
 
+## 작업 인계와 상태 감시
+
+대화가 끊기면 기존 작업 ID로 `GET /tasks/<id>/handoff`를 먼저 조회합니다. 작업 상세와 같은 접근 권한이 필요합니다. 조회만으로 새 실행을 시작하거나 GitHub에 댓글을 쓰지 않습니다. 지시문, 실행 명령, 에이전트 답변과 세션 ID는 응답에 포함하지 않습니다.
+
+| 확인할 내용 | 응답에서 읽을 값 |
+| --- | --- |
+| 어떤 작업인가 | `id`, `repo`, `kind`, `issue`. 외부 PR 리뷰는 `issue`가 비어 있고 `pullRequest`에 PR 번호가 있습니다. |
+| 무엇을 검증했나 | `branch`는 변경 작업에 배정한 브랜치 이름입니다. 원격에 올라갔다는 보장은 없습니다. `pullRequestState`, `headCommit`, `ciStatus`는 서버가 마지막으로 확인한 PR 기록입니다. 커밋을 모르면 `headCommit`은 null입니다. |
+| 어디서 멈췄나 | 작업의 `status`, `failureCause`, 취소 요청 여부인 `cancelRequested`와 마지막 시도인 `lastAttempt`를 구분합니다. `updatedAt`은 작업이 바뀐 시각입니다. 자원의 한도나 PR 상태만 바뀌면 그대로일 수 있습니다. |
+| 누구 차례인가 | `mover`는 사람(PERSON), ADE, PR 작성자(AUTHOR), 선행 작업(PRIOR), 프로젝트(PROJECT), 종료(NONE)를 구분합니다. `turn`은 답변(ANSWER), 재시도 판단(RETRY), 대기(QUEUE) 등 구체적인 상황입니다. |
+| 무엇을 기다리나 | `waiting`은 지금 실행하려면 무엇이 필요한지 보여 줍니다. `after`는 끝나지 않은 선행 작업, `stoppedBy`는 그중 앞에서 멈춰 확인이 필요한 작업입니다. 자원을 기다리면 `resources`에서 자원별 이유와 다시 쓸 수 있을 것으로 보는 시각을 확인합니다. |
+
+예를 들어 마지막 시도가 `LIMIT_EXCEEDED`로 끝나도 작업이 `QUEUED`라면 다시 접수하지 않습니다. `waiting.resources`의 `LIMIT`은 한도 도달, `QUOTA`는 사용률 기준 초과, `CONCURRENCY`는 실행 자리 부족입니다. `until`은 예상 시각이며 알 수 없으면 null입니다. 한도를 모르는 경우 서버가 정한 대기 시간이 쓰일 수도 있습니다. `waiting`이 null이어도 실행이 끝났다는 뜻은 아닙니다.
+
+로컬 모드의 기본 포트(8080)에서 [작업 감시 도구](../tools/watch-tasks.sh)를 사용할 수 있습니다. Bash 4.4 이상, curl, jq가 필요합니다. 저장소 루트에서 아래 예시의 작업 ID를 실제 ID로 바꿔 실행합니다.
+
+```bash
+tools/watch-tasks.sh tsk_0123456789abcdef0123456789abcdef tsk_fedcba9876543210fedcba9876543210
+```
+
+처음에는 각 작업의 인계 정보를 JSON 한 줄로 출력합니다. 이후 60초 간격으로 다시 조회해 응답이 달라졌을 때만 출력합니다. 다음 차례가 없는 작업은 감시를 끝냅니다. 조회 오류가 나면 해당 ID를 표준 오류에 알리고 나머지 작업을 계속 감시합니다. 오류가 하나라도 있었다면 종료 코드는 1입니다. 연결을 확인한 뒤 같은 ID로 다시 실행하면 현재 상태부터 보여 줍니다.
+
+PR에 조치하기 전에는 GitHub의 현재 커밋이 응답의 `headCommit`과 같은지 확인합니다. 응답만으로 로컬의 미전송 변경이나 다른 세션이 아직 작업 중인지 판단할 수 없습니다.
+
 ## API
 
 ```
