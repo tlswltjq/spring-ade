@@ -44,7 +44,7 @@ class IssueFlowPageTest(
 
     @AfterEach
     fun clean() {
-        listOf("issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("inquiry", "issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -207,6 +207,34 @@ class IssueFlowPageTest(
         assertEquals(listOf("3-task", "7-task", "8-refusal", "8-task"), Regex("id=\"issue-(\\d+-(?:task|refusal))\"").findAll(page.html).map { it.groupValues[1] }.sorted().toList())
         assertFalse("<b>octo" in page.html, page.html)
         assertTrue("켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요." in page.text, page.text)
+    }
+
+    @Test
+    @DisplayName("답을 기다리는 이슈에는 답변할 화면의 링크를 보여 준다. 그 화면에서 이 목록으로 돌아오고, 답하면 다시 분류한다")
+    fun showsQuestions() {
+        registerAgent.execute(testAgent())
+        val project: Project = projects.create(viewer, name = "octo/shop")
+        val held = "kind = 'BUG', grade = 'T2', decision = 'NEEDS_INFO', reason = '화면을 알 수 없습니다.', finished_at = utc_timestamp(6)"
+        listOf(7, 8).forEach { insertTriage(project, it, "DONE", held) }
+        jdbcClient.sql(
+            "insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, recommended, status, asked_at, closed_at) " +
+                "select 'TRIAGE', id, repo, project_id, issue_number, '부족한 내용을 알려 주세요.', '[\"로그인 화면입니다.\"]', 1, if(issue_number = 7, 'OPEN', 'WITHDRAWN'), utc_timestamp(6), if(issue_number = 7, null, utc_timestamp(6)) from issue_triage",
+        ).update()
+
+        val page: Page = client.get(urlOf(project))
+        val link: String = checkNotNull(page.href("issue-7-question"))
+        assertFalse("issue-8-question" in page.html, page.html)
+
+        val question: Page = client.get(link)
+        assertTrue("부족한 내용을 알려 주세요." in question.text && "로그인 화면입니다." in question.text, question.text)
+        assertEquals(urlOf(project), question.href("triage"))
+        assertFalse("id=\"task\"" in question.html || "id=\"goal\"" in question.html, question.html)
+
+        val id: Long = jdbcClient.sql("select id from inquiry where issue_number = 7").query(Long::class.java).single()
+        assertEquals(302, post("/ui/inquiries/$id/answer", "option=1").response.statusCode())
+        val answered: Page = client.get(urlOf(project))
+        assertFalse("issue-7-question" in answered.html, answered.html)
+        assertTrue("대기 중" in answered.text.substringAfter("\n#7 ").substringBefore("\n#"), answered.text)
     }
 
     private fun insertAssignment(project: Project, number: Int, minutesAgo: Int, taskId: String? = null, refusal: String? = null) {

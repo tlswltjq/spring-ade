@@ -40,9 +40,13 @@ if [ -n "${FAKE_CLAUDE_SCRIPT:-}" ]; then . "$FAKE_CLAUDE_SCRIPT"; exit; fi
 # 글을 응답으로 낸다.
 answer() { local text="${1//\\/\\\\}"; text="${text//\"/\\\"}"; begin; result success false ",\"result\":\"${text//$'\n'/\\n}\""; }
 
-# 새 이슈의 분류면 모두 작은 버그라고 한다. 도구를 받지 않아야 한다.
+# 새 이슈의 분류면 모두 작은 버그라고 한다. 이슈에 "triage: asks"가 있으면 답을 받을 때까지 묻는다. 도구를 받지 않아야 한다.
 if grep -q '새로 등록된 이슈 하나를 분류합니다' <<<"$prompt"; then
     [ -z "$tools$allowed" ] || { echo "분류하는데 도구를 받았다: $tools $allowed" >&2; exit 1; }
+    if grep -q 'triage: asks' <<<"$prompt" && ! grep -q '^답: 모바일 화면' <<<"$prompt"; then
+        answer '{"kind": "BUG", "grade": "T2", "decision": "NEEDS_INFO", "duplicateOf": null, "options": ["PC 화면으로 보고 진행합니다."], "reason": "어느 화면인지 알 수 없다"}'
+        exit
+    fi
     answer '{"kind": "BUG", "grade": "T1", "decision": "WORK", "duplicateOf": null, "reason": "의도와 다르게 동작한다"}'
     exit
 fi

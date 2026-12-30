@@ -6,6 +6,7 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.IssueLabel
 import com.ade.domain.IssueText
 import com.ade.domain.IssueTracker
+import com.ade.domain.LabelChange
 import com.ade.domain.Labeler
 import com.ade.domain.OpenIssue
 import com.ade.domain.RepositoryRef
@@ -29,11 +30,23 @@ class FakeIssueTracker : IssueTracker {
     // 지금 붙어 있는 라벨을 마지막으로 붙인 사람.
     val labelers: MutableMap<Pair<Int, IssueLabel>, Labeler> = ConcurrentHashMap()
 
+    // 열린 PR의 번호와 붙어 있는 라벨.
+    val pullRequests: MutableMap<Int, Set<IssueLabel>> = ConcurrentHashMap()
+
+    // 라벨을 마지막으로 붙이거나 뗀 기록.
+    val changes: MutableMap<Pair<Int, IssueLabel>, LabelChange> = ConcurrentHashMap()
+
     // 라벨을 뗀 기록.
     val removals: MutableSet<Pair<Int, IssueLabel>> = ConcurrentHashMap.newKeySet()
 
     // 저장소에 쓸 수 있는 사람의 GitHub 이름.
     val writers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    // 담당자로 지정한 PR의 번호와 담당자. 이슈의 담당자는 open에 있다.
+    val assigned: MutableMap<Int, List<String>> = ConcurrentHashMap()
+
+    // 저장소에 쓸 수 있어도 담당자로 지정되지 않는 사람.
+    val unassignable: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // 이슈마다 먼저 끝나야 하는 열린 이슈의 번호.
     val blockers: MutableMap<Int, List<Int>> = ConcurrentHashMap()
@@ -59,8 +72,12 @@ class FakeIssueTracker : IssueTracker {
         closed.clear()
         closedAuthors.clear()
         labelers.clear()
+        pullRequests.clear()
+        changes.clear()
         removals.clear()
         writers.clear()
+        assigned.clear()
+        unassignable.clear()
         blockers.clear()
         texts.clear()
         calls.clear()
@@ -76,6 +93,10 @@ class FakeIssueTracker : IssueTracker {
 
     // 사람이 GitHub에서 직접 라벨을 붙인 것처럼 만든다.
     fun label(number: Int, label: IssueLabel, by: String, at: Instant = LABELED_AT) = attach(number, label, Labeler(by, isServer = false, at))
+
+    // 사람이 GitHub에서 직접 라벨을 뗀 것처럼 만든다.
+    fun unlabel(number: Int, label: IssueLabel, by: String, userId: Long? = null, isBot: Boolean = false, at: Instant = Instant.now()) =
+        detach(number, label, LabelChange(isAttached = false, by, userId, isServer = false, isBot, at))
 
     override fun findOpen(repository: RepositoryRef): List<OpenIssue> {
         record("findOpen ${repository.name}")
@@ -114,10 +135,22 @@ class FakeIssueTracker : IssueTracker {
 
     override fun removeLabel(repository: RepositoryRef, number: Int, label: IssueLabel) {
         record("removeLabel ${repository.name} $number ${label.text}")
-        val issue: OpenIssue = open[number] ?: return
-        open[number] = issue.withLabels(issue.labels.filterNot { label.matches(it) }.toSet())
-        labelers -= number to label
-        if (issue.has(label)) removals += number to label
+        detach(number, label, LabelChange(isAttached = false, SERVER, userId = null, isServer = true, isBot = true, Instant.now()))
+    }
+
+    override fun findLabels(repository: RepositoryRef, number: Int): Set<String>? {
+        record("findLabels ${repository.name} $number")
+        return open[number]?.labels ?: pullRequests[number]?.map { it.text }?.toSet()
+    }
+
+    override fun findLabeled(repository: RepositoryRef, label: IssueLabel): Set<Int> {
+        record("findLabeled ${repository.name} ${label.text}")
+        return open.values.filter { it.has(label) }.map { it.number }.toSet() + pullRequests.filterValues { label in it }.keys
+    }
+
+    override fun findLabelChange(repository: RepositoryRef, number: Int, label: IssueLabel): LabelChange? {
+        record("findLabelChange ${repository.name} $number ${label.text}")
+        return changes[number to label]
     }
 
     override fun findLabeler(repository: RepositoryRef, number: Int, label: IssueLabel): Labeler? {
@@ -133,6 +166,17 @@ class FakeIssueTracker : IssueTracker {
     override fun canWrite(repository: RepositoryRef, login: String): Boolean {
         record("canWrite ${repository.name} $login")
         return login in writers
+    }
+
+    // GitHub처럼 저장소에 쓸 수 없는 계정은 담당자가 되지 못한다.
+    override fun assign(repository: RepositoryRef, number: Int, login: String): Boolean {
+        record("assign ${repository.name} $number $login")
+        if (login !in writers || login in unassignable) return false
+        val issue: OpenIssue? = open[number]
+        if (issue == null && number !in pullRequests) return false
+        if (issue != null) open[number] = with(issue) { OpenIssue(number, title, author, labels, (assignees + login).distinct(), createdAt, appId, updatedAt = updatedAt.plusSeconds(1)) }
+        else assigned[number] = (assigned[number].orEmpty() + login).distinct()
+        return true
     }
 
     override fun findText(repository: RepositoryRef, number: Int): IssueText? {
@@ -154,10 +198,22 @@ class FakeIssueTracker : IssueTracker {
 
     // GitHub처럼 이미 붙은 라벨을 다시 붙이면 붙인 사람이 바뀌지 않는다.
     private fun attach(number: Int, label: IssueLabel, labeler: Labeler) {
-        val issue: OpenIssue = open[number] ?: return
-        if (issue.has(label)) return
-        open[number] = issue.withLabels(issue.labels + label.text)
+        val issue: OpenIssue? = open[number]
+        val attached: Set<IssueLabel>? = pullRequests[number]
+        if (if (issue != null) issue.has(label) else attached == null || label in attached) return
+        if (issue != null) open[number] = issue.withLabels(issue.labels + label.text) else pullRequests[number] = attached.orEmpty() + label
         labelers[number to label] = labeler
+        changes[number to label] = LabelChange(isAttached = true, labeler.login, userId = null, labeler.isServer, isBot = labeler.isServer, labeler.at)
+    }
+
+    private fun detach(number: Int, label: IssueLabel, change: LabelChange) {
+        val issue: OpenIssue? = open[number]
+        val attached: Set<IssueLabel>? = pullRequests[number]
+        if (if (issue != null) !issue.has(label) else attached == null || label !in attached) return
+        if (issue != null) open[number] = issue.withLabels(issue.labels.filterNot { label.matches(it) }.toSet()) else pullRequests[number] = attached.orEmpty() - label
+        labelers -= number to label
+        removals += number to label
+        changes[number to label] = change
     }
 
     private fun OpenIssue.withLabels(labels: Set<String>) = OpenIssue(number, title, author, labels, assignees, createdAt, appId, updatedAt = updatedAt.plusSeconds(1))

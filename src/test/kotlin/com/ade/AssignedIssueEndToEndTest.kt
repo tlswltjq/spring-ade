@@ -121,6 +121,35 @@ class AssignedIssueEndToEndTest(
         assertTrue(repository.comments[ISSUE].orEmpty().any { "라벨을 붙인 시점의 제목과 본문으로 작업합니다" in it }, "${repository.comments[ISSUE]}")
     }
 
+    @Test
+    @DisplayName("정보가 부족한 이슈에는 needs-human을 붙이고 묻는다. 명령어 없이 댓글로 답하고 라벨을 떼면, 답을 반영해 다시 분류하고 병합까지 이어 간다. 그사이 서버를 다시 켜도 한 번만 묻고 답한다")
+    fun asksAndContinues() {
+        repository.register(ISSUE, "화면이 깨진다", "깨진다\n\ntriage: asks\nfake-claude: works")
+        waitUntil("`needs-human` 라벨을 붙이지 않았다") { "needs-human" in repository.labelsOf(ISSUE) }
+        restart()
+        passSome()
+        assertEquals(setOf("needs-human"), repository.labelsOf(ISSUE))
+        val question: String = repository.comments[ISSUE].orEmpty().single()
+        assertTrue("1. PC 화면으로 보고 진행합니다. (추천)" in question && "/ade" !in question, question)
+        assertEquals(listOf("0"), query("select count(*) from task"))
+
+        repository.comment(ISSUE, "모바일 화면입니다.")
+        passSome()
+        assertEquals(1, query("select id from inquiry where status = 'OPEN'").size)
+        repository.unlabel(ISSUE, "needs-human")
+        waitUntil("병합해 이슈를 닫지 않았다") { ISSUE in repository.closedIssues }
+        waitUntil("결과를 알리지 않았다") { repository.comments[ISSUE].orEmpty().size == 6 }
+        passSome()
+
+        val comments: List<String> = repository.comments[ISSUE].orEmpty()
+        assertEquals(6, comments.size, "$comments")
+        listOf("답변을 반영해 이슈를 다시 분류합니다.", "### 분류 결과: 작업 필요", "### ADE가 작업을 시작합니다", "PR을 생성했습니다.").forEach { expected -> assertEquals(1, comments.count { expected in it }, "$expected\n$comments") }
+        assertEquals(setOf("bug", "tier:T1", "ade"), repository.labelsOf(ISSUE))
+        assertEquals(listOf("모바일 화면입니다."), query("select answer from inquiry where subject_kind = 'TRIAGE'"))
+        assertEquals(listOf("0"), query("select count(*) from needs_human_label"))
+        assertEquals(1, repository.merges.size)
+    }
+
     // 서버가 이슈의 목록을 몇 번 더 읽을 때까지 기다린다. 더 하는 일이 없는지 볼 때 쓴다.
     private fun passSome() {
         fun count(): Int = gitHub.requests.count { it.startsWith("GET /repos/octo/first/issues ") }

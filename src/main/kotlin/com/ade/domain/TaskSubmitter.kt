@@ -22,6 +22,7 @@ class TaskSubmitter(
     private val projectGate: ProjectGate,
     private val goalGate: GoalGate,
     private val goalRepository: GoalRepository,
+    private val inquiryWithdrawer: InquiryWithdrawer,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -70,6 +71,7 @@ class TaskSubmitter(
                     taskRepository.append(task)
                     onCreated(task)
                     after(task)
+                    if (order.kind == TaskKind.CHANGE) inquiryWithdrawer.withdrawTriage(order.repository.ref, order.issueNumber, now)
                     // 읽은 뒤에 Goal이 멈췄을 수 있다. after가 다른 작업을 잠글 수 있어, Goal은 맨 뒤에 잠근다.
                     if (goalId != null) requireOpen(goalId, order)
                 }

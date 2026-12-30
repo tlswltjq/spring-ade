@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnAppMode
 import com.ade.ConditionalOnWorker
+import com.ade.storage.InquiryRepository
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
@@ -20,6 +21,7 @@ class IssueTriager(
     private val issueClassifier: IssueClassifier,
     private val triagePromptWriter: TriagePromptWriter,
     private val triageAnswerReader: TriageAnswerReader,
+    private val inquiryRepository: InquiryRepository,
     private val clock: Clock,
 ) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
@@ -60,7 +62,10 @@ class IssueTriager(
         val opened: List<OpenIssue> = issueTracker.findOpen(triage.repository)
         if (opened.none { it.number == triage.issueNumber } && issueTracker.find(triage.repository, triage.issueNumber) == null) return null
         val issue: Issue = issueReader.find(triage.repository, triage.issueNumber) ?: return null
-        return TriageMaterial(triage.repository.name, issue, issueTracker.findReadme(triage.repository), opened.filter { it.number != issue.number }.take(MAX_LISTED), issueTracker.findRecentlyClosed(triage.repository))
+        return TriageMaterial(
+            triage.repository.name, issue, issueTracker.findReadme(triage.repository), opened.filter { it.number != issue.number }.take(MAX_LISTED), issueTracker.findRecentlyClosed(triage.repository),
+            inquiryRepository.findAll(InquirySubject.Triage(triage.id)).filter { it.answer != null },
+        )
     }
 
     private fun read(claimed: ClaimedTriage, result: AgentResult, material: TriageMaterial, spending: TriageSpending): TriageOutcome = try {
