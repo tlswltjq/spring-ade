@@ -43,10 +43,14 @@ class TaskPreparer(
         val history: TaskHistory = taskReader.readHistory(claimed.task.id)
         val checkFailure: CheckFailure? = history.findCheckFailureBefore(claimed.attempt)
         val findings: String? = if (isPlan) null else findingPromptWriter.ifAvailable?.write(claimed.task, isReview = fix?.cause is FixCause.MergeReview)
-        val prompt: String = when {
-            isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
+        val review = when {
             isOutside -> mergeReviewPromptWriter.writeOutside(claimed.task, checkNotNull(fix).headCommit, assignment.agent.profile, decisionWriter.writeOutside(claimed.task, history.inquiries), findings)
             fix?.cause is FixCause.MergeReview -> mergeReviewPromptWriter.write(claimed.task, assignment.agent.profile, decisionWriter.write(claimed.task, history.inquiries), findings)
+            else -> null
+        }
+        val prompt = when {
+            review != null -> review.prompt
+            isPlan -> goalPlanPromptWriter.getObject().write(claimed.task, claimed.attempt)
             else -> {
                 val consultation: Consultation = taskInquirer.consult(history, claimed.attempt)
                 val decisions: String? = if (fix?.cause is FixCause.Findings) decisionWriter.write(claimed.task, consultation.answeredBefore) else null
@@ -62,7 +66,8 @@ class TaskPreparer(
             val earlier: List<TaskFix> = taskFixReader.findAll(claimed.task.id).filter { it.number < fix.number && (it.cause !is FixCause.MergeReview || it.cause.isAgainst(claimed.task)) }
             val results: String = mergeReviewPromptWriter.writeChecks(checks) + mergeReviewPromptWriter.writeEarlier(earlier, fix.headCommit, isOutside)
             val deep: String = reviewing.deepFor?.let { mergeReviewPromptWriter.writeDeep(it, first = earlier.lastOrNull { review -> review.result == FixResult.APPROVED }) }.orEmpty()
-            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, "$prompt\n$results$deep", claimed.cancel)
+            val context = "\n$results$deep"
+            return AgentJob(claimed.attempt, assignment, workspace, repository.runtime, prompt + context, claimed.cancel, reviewParts = checkNotNull(review).parts.map { it + context })
         }
         // 충돌하는지는 작업 공간을 만들어 봐야 안다.
         val conflict: MergeConflict? = workspaceManager.findConflict(claimed.task)

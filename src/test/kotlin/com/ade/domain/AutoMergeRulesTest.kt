@@ -9,6 +9,12 @@ import org.junit.jupiter.api.Test
 
 class AutoMergeRulesTest {
     @Test
+    fun allowsLargeReviewAcrossFiles() {
+        val patch = "a".repeat(60_000)
+        assertNull(blocker(changed("a.kt", patch = patch), changed("b.kt", patch = patch)))
+    }
+
+    @Test
     @DisplayName("작고 정해 둔 파일을 건드리지 않은 PR만 규칙에 맞는다")
     fun acceptsOnlySmall() {
         listOf(
