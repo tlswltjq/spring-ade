@@ -93,6 +93,7 @@ class TaskAttemptRepository(
         entity.sessionId = result.sessionId
         entity.failureReason = result.failureReason?.take(TaskEntity.MAX_FAILURE_REASON_LENGTH)
         entity.finalResponse = result.finalResponse
+        entity.reviewParts = result.reviewParts
         entity.finishedAt = finishedAt
         // token을 쓰지 않은 것이 확실하다.
         if (!result.agentStarted) entity.limitUsd = BigDecimal.ZERO
@@ -182,6 +183,7 @@ class TaskAttemptRepository(
         finishedAt = entity.finishedAt,
         failureReason = entity.failureReason,
         finalResponse = entity.finalResponse,
+        reviewParts = entity.reviewParts,
         usage = entity.usageComplete?.let { complete -> AgentUsage(entity.usages.map { it.toUsage() }, complete) },
         quotas = entity.quotas.map { it.toQuota() },
         checks = passed,

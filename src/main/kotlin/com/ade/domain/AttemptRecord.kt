@@ -42,6 +42,7 @@ class AttemptRecord(
     val foundNoChanges: Boolean = false,
     // 모델을 부르기 전에 끝나 쓴 것이 없다. 이것을 남기기 전의 시도면 알 수 없어 false다.
     val isUnused: Boolean = false,
+    val reviewParts: String? = null,
 ) {
     // agent가 끝난 결과를 다시 쓸 수 있다. 고친 파일이 작업 공간에 남아 있어야 한다. 앞의 일을 한 시도면 이미 push한 것이라 쓰지 않는다.
     fun isReusableFor(task: Task): Boolean = status == AttemptStatus.SUCCEEDED && !rejected && fixNumber == task.fixNumber

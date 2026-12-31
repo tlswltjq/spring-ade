@@ -23,6 +23,68 @@ class SplitReviewTest {
     }.runWithReviewParts(job)
 
     @Test
+    fun keepsRequestsEvenWhenSummaryUsesWrongSection() {
+        val fix = "### 수정이 필요한 사항\n1. 실패를 반환해야 한다 | A.kt:8 성공을 반환한다\nGRADE: T2\nVERDICT: FIX"
+        val summary = "### 확인 결과\n- [1,999] 테스트 통과\n### 확인하지 못한 범위\n- 운영 DB\nGRADE: T1\nVERDICT: MERGE"
+        val verdict = MergeVerdict.read(review(fix, pass, summary).finalResponse)
+        assertEquals(FixResult.RETURNED, verdict.result)
+        assertTrue("### 수정이 필요한 사항\n- 실패를 반환해야 한다\n  - A.kt:8 성공을 반환한다" in verdict.report)
+        assertTrue("### 확인 결과\n- 테스트 통과\n\n### 확인하지 못한 범위\n- 운영 DB" in verdict.report)
+    }
+
+    @Test
+    fun keepsUnstructuredReasonAndMissingGrade() {
+        val verdict = MergeVerdict.read(review("결제 권한을 확인해 주세요.\nVERDICT: HOLD", pass, pass).finalResponse)
+        assertEquals(FixResult.HELD, verdict.result)
+        assertTrue("결제 권한을 확인해 주세요." in verdict.report && "등급을 확인하지 못해" in verdict.report)
+    }
+
+    @Test
+    fun keepsUnrelatedIssueBlockIntact() {
+        val summary = "### 확인 결과\n- 정상 동작\n${AgentFinding.EXAMPLE}\nGRADE: T2\nVERDICT: MERGE"
+        val result = review(pass, pass, summary)
+        assertTrue(AgentFinding.EXAMPLE in checkNotNull(result.finalResponse))
+        assertEquals("묶음 1\n$pass\n\n묶음 2\n$pass", result.withResponse("종합").reviewParts)
+    }
+
+    private fun review(first: String, second: String, summary: String): AgentResult {
+        val answers = listOf(first, second, summary).iterator()
+        return run { AgentResult(AgentOutcome.SUCCEEDED, answers.next(), usage = usage) }
+    }
+
+    @Test
+    fun showsEachQuestionOnce() {
+        val questions = listOf("승인 방식은?", "DB 이전 순서는?", "문서 경로는?")
+        val report = "### 담당자가 결정할 사항\n" + questions.joinToString("\n") { "- $it" } + "\nGRADE: T3\nVERDICT: HOLD"
+        val text = checkNotNull(review(report, report, report).finalResponse)
+        questions.forEach { assertEquals(1, text.split(it).size - 1, text) }
+        assertTrue("묶음" !in text, text)
+    }
+
+    @Test
+    fun keepsEvidenceWhenOnlyOneDuplicateIsCited() {
+        val part = "### 수정이 필요한 사항\n- 잠금 누락 | A.kt:1\nGRADE: T2\nVERDICT: FIX"
+        val summary = "### 수정이 필요한 사항\n- [1] 잠금을 추가해야 합니다.\nGRADE: T2\nVERDICT: FIX"
+        val text = checkNotNull(review(part, part.replace("A.kt", "B.kt"), summary).finalResponse)
+        assertTrue("잠금 누락" !in text && "잠금을 추가해야 합니다." in text && "A.kt:1" in text && "B.kt:1" in text, text)
+    }
+
+    @Test
+    fun combinesEvidenceAndRestoresOmittedFindings() {
+        val first = "### 변경 내용\n묶음 설명\n### 담당자가 결정할 사항\n- 승인 방식은? | A.kt:1 자동 승인\nGRADE: T4\nVERDICT: HOLD"
+        val second = "### 담당자가 결정할 사항\n- 누가 승인하나? | B.kt:3 수동 승인\n### 수정이 필요한 사항\n- 잠금 누락 | C.kt:8 동시 실행\nGRADE: T2\nVERDICT: FIX"
+        val summary = "### 담당자가 결정할 사항\n- [1,2] 승인 주체는?\n### 수정이 필요한 사항\n- D.kt:5 시간 초과\nGRADE: T1\nVERDICT: MERGE"
+        val verdict = MergeVerdict.read(review(first, second, summary).finalResponse)
+        assertEquals(MergeGrade.T4, verdict.grade)
+        assertEquals(FixResult.HELD, verdict.result)
+        listOf("승인 주체는?", "A.kt:1 자동 승인", "B.kt:3 수동 승인", "잠금 누락", "C.kt:8 동시 실행", "D.kt:5 시간 초과").forEach {
+            assertEquals(1, verdict.report.split(it).size - 1, verdict.report)
+        }
+        listOf("[1,2]", "묶음 설명", "누가 승인하나?").forEach { assertTrue(it !in verdict.report, verdict.report) }
+    }
+
+
+    @Test
     fun groupsWithoutLosingFiles() {
         val files = listOf("A.kt", "B.kt", "ATest.kt").map { ChangedFile(it, null, false, 1, "x".repeat(50_000)) }
         assertEquals(listOf(files.take(2)), reviewGroups(files.take(2)))

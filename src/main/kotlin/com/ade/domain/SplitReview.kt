@@ -12,7 +12,13 @@ internal fun AgentRunner.runWithReviewParts(job: AgentJob): AgentResult {
     val results = mutableListOf<AgentResult>()
     val reports = mutableListOf<MergeVerdict>()
     var budget = agent.profile.budgetUsd
-    fun stop(outcome: AgentOutcome, reason: String) = combine(results + AgentResult(outcome, failureReason = reason, agentStarted = false))
+    fun combined(calls: List<AgentResult>): AgentResult {
+        val raw = calls.take(job.reviewParts.size).mapIndexedNotNull { i, call ->
+            call.finalResponse?.let { "묶음 ${i + 1}\n$it" }
+        }.joinToString("\n\n").ifEmpty { null }
+        return combine(calls, raw)
+    }
+    fun stop(outcome: AgentOutcome, reason: String) = combined(results + AgentResult(outcome, failureReason = reason, agentStarted = false))
     for (part in 0..job.reviewParts.size) {
         if (job.cancel.isReceived) return stop(AgentOutcome.CANCELED, "분할 리뷰를 취소했습니다.")
         val time = agent.profile.timeLimit.minus(Duration.ofNanos(System.nanoTime() - started))
@@ -20,27 +26,25 @@ internal fun AgentRunner.runWithReviewParts(job: AgentJob): AgentResult {
         if (budget.signum() <= 0) return stop(AgentOutcome.BUDGET_EXCEEDED, "분할 리뷰에 사용할 예산이 남지 않았습니다.")
         val profile = agent.profile.copy(timeLimit = time, budgetUsd = budget)
         val assignment = AgentAssignment(RegisteredAgent(agent.version, profile, agent.registeredAt), job.assignment.reservation, job.assignment.budgetNote)
-        val summary = part == job.reviewParts.size
-        val prompt = if (summary) job.prompt + reports.mapIndexed { i, review ->
-            "\n## 묶음 ${i + 1} 검토 결과 (${review.grade}, ${review.result})\n${fenced(review.report)}\n"
-        }.joinToString("") else job.reviewParts[part]
+        val summary = if (part == job.reviewParts.size) SplitReport(reports) else null
+        val prompt = if (summary != null) job.prompt + summary.prompt else job.reviewParts[part]
         val result = try {
             run(AgentJob(job.attempt, assignment, job.workspace, job.runtime, prompt, job.cancel, job.onAction))
         } catch (e: AgentInterruptedException) {
             val interrupted = if (e.result.outcome == AgentOutcome.SUCCEEDED) {
                 results.add(e.result)
                 stop(AgentOutcome.INTERRUPTED, AgentResult.SERVER_STOPPED)
-            } else combine(results + e.result)
+            } else combined(results + e.result)
             throw AgentInterruptedException(interrupted)
         } catch (e: AgentNotStartedException) {
             if (results.isEmpty()) throw e
             return stop(AgentOutcome.FAILED, "분할 리뷰를 이어서 실행하지 못했습니다.")
         }
         results.add(result)
-        if (result.outcome != AgentOutcome.SUCCEEDED) return combine(results)
+        if (result.outcome != AgentOutcome.SUCCEEDED) return combined(results)
         val verdict = MergeVerdict.read(result.finalResponse)
         reports.add(verdict)
-        if (summary) return combine(results).withResponse(combinedResponse(reports))
+        if (summary != null) return combined(results).withResponse(combinedResponse(reports, summary))
         if (reports.sumOf { it.report.length.toLong() } > AutoMergeRules.MAX_PATCH_LENGTH) {
             return stop(AgentOutcome.FAILED, "묶음별 보고서가 너무 길어 전체 결과를 종합할 수 없습니다.")
         }
@@ -53,7 +57,7 @@ internal fun AgentRunner.runWithReviewParts(job: AgentJob): AgentResult {
     error("종합 리뷰를 실행하지 못했습니다.")
 }
 
-private fun combinedResponse(reports: List<MergeVerdict>): String {
+private fun combinedResponse(reports: List<MergeVerdict>, summary: SplitReport): String {
     val grade = reports.mapNotNull { it.grade }.maxOrNull()
     val verdict = when {
         reports.any { it.result == FixResult.HELD || it.grade == null } -> MergeVerdict.HELD
@@ -61,22 +65,15 @@ private fun combinedResponse(reports: List<MergeVerdict>): String {
         else -> MergeVerdict.APPROVED
     }
     return buildString {
-        appendLine(reports.last().report)
-        if (reports.last().grade == null) appendLine("종합 리뷰의 등급을 확인하지 못했습니다.")
-        reports.dropLast(1).forEachIndexed { i, review ->
-            if (review.result != FixResult.APPROVED || review.grade == null) {
-                appendLine("\n### 묶음 ${i + 1} 검토 결과")
-                if (review.grade == null) appendLine("등급을 확인하지 못했습니다.")
-                appendLine(review.report)
-            }
-        }
+        appendLine(summary.combine(reports.last()))
+        if (reports.any { it.grade == null }) appendLine("\n일부 리뷰의 등급을 확인하지 못해 담당자 확인이 필요합니다.")
         if (grade != null) appendLine(MergeVerdict.gradeLine(grade))
         append(verdict)
     }
 }
 
 // 저장소는 모델과 한도 종류마다 한 행을 저장합니다.
-private fun combine(results: List<AgentResult>): AgentResult {
+private fun combine(results: List<AgentResult>, raw: String?): AgentResult {
     val models = results.flatMap { it.usage?.models.orEmpty() }.groupBy { it.model }.map { (model, calls) ->
         val cost: BigDecimal? = if (calls.any { it.estimatedCostUsd == null }) null else calls.sumOf { checkNotNull(it.estimatedCostUsd) }
         ModelUsage(model, calls.sumOf { it.inputTokens }, calls.sumOf { it.outputTokens }, calls.sumOf { it.cacheReadTokens }, calls.sumOf { it.cacheWriteTokens }, cost)
@@ -87,6 +84,6 @@ private fun combine(results: List<AgentResult>): AgentResult {
     }
     val usage = AgentUsage(models, results.all { !it.agentStarted || it.usage?.complete == true })
     return with(results.last()) {
-        AgentResult(outcome, finalResponse, failureReason, sessionId, cliVersion, image, results.flatMap { it.deniedTools }.distinct(), usage, quotas, results.any { it.agentStarted })
+        AgentResult(outcome, finalResponse, failureReason, sessionId, cliVersion, image, results.flatMap { it.deniedTools }.distinct(), usage, quotas, results.any { it.agentStarted }, raw)
     }
 }

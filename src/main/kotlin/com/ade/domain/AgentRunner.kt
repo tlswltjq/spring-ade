@@ -43,8 +43,10 @@ class AgentResult(
     val quotas: List<QuotaUsage> = emptyList(),
     // false면 agent가 일을 시작하지 않아 token을 쓰지 않은 것이 확실하다.
     val agentStarted: Boolean = true,
+    // 분할 리뷰의 묶음별 원문. PR에 게시하는 응답과 분리한다.
+    val reviewParts: String? = null,
 ) {
-    fun withResponse(finalResponse: String?) = AgentResult(outcome, finalResponse, failureReason, sessionId, cliVersion, image, deniedTools, usage, quotas, agentStarted)
+    fun withResponse(finalResponse: String?) = AgentResult(outcome, finalResponse, failureReason, sessionId, cliVersion, image, deniedTools, usage, quotas, agentStarted, reviewParts)
 
     companion object {
         const val SERVER_STOPPED = "실행 중에 서버가 멈췄습니다."

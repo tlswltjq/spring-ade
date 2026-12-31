@@ -131,6 +131,35 @@ class OutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("큰 PR에서 같은 질문은 한 번만 게시하고 종합 리뷰가 빠뜨린 수정 요청도 함께 알린다")
+    fun postsOneReportWithAllReasons() {
+        turnOn()
+        open(12)
+        pullRequests.files = { listOf("A", "B").map { ChangedFile("$it.kt", null, false, 1, "+$it".repeat(30_000)) } }
+        val usage = AgentUsage(listOf(ModelUsage("model", 1, 2, 0, 0, BigDecimal("0.01"))), true)
+        val answers = listOf(
+            "### 변경 내용\n첫 묶음의 설명\n### 담당자가 결정할 사항\n- 승인 방식은? | A.kt:1 자동 승인\nGRADE: T3\nVERDICT: HOLD",
+            "### 담당자가 결정할 사항\n- 승인 주체는? | B.kt:2 직접 승인\n### 수정이 필요한 사항\n- 저장 실패 | B.kt:3 반환값 무시\nGRADE: T2\nVERDICT: HOLD",
+            "### 변경 내용\n승인 절차 변경\n### 담당자가 결정할 사항\n- [1,2] 누가 승인하나요?\nGRADE: T1\nVERDICT: MERGE",
+        ).iterator()
+        agentRunner.behavior = { job ->
+            prompts += job.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, answers.next(), usage = usage)
+        }
+
+        review()
+        track(3)
+        sendReplies.execute()
+
+        assertTrue("[1] 담당자가 결정할 사항 / 승인 방식은?" in prompts.last() && "[3] 수정이 필요한 사항 / 저장 실패" in prompts.last())
+        val comment = comments.written.single()
+        listOf("판정: 담당자 확인 필요", "누가 승인하나요?", "A.kt:1", "B.kt:2", "저장 실패", "B.kt:3").forEach {
+            assertEquals(1, comment.split(it).size - 1, comment)
+        }
+        assertTrue("첫 묶음의 설명" !in comment && "승인 주체는?" !in comment && "[1,2]" !in comment, comment)
+    }
+
+    @Test
     fun reviewsLargePullRequestInParts() {
         turnOn()
         open(12)
@@ -147,6 +176,13 @@ class OutsidePullRequestTest(
         assertTrue("검토 1" in prompts[2] && "검토 2" in prompts[2] && "+A+A" !in prompts[2])
         assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
         assertEquals(listOf("3"), rows("select input_tokens from task_attempt_usage"))
+        val attempt = getTask.execute(task, viewer).history.attempts.single()
+        val raw = checkNotNull(attempt.reviewParts)
+        assertTrue("검토 1" in raw && "검토 2" in raw && "검토 3" !in raw, raw)
+        track(3)
+        sendReplies.execute()
+        val comment = comments.written.single()
+        assertTrue("검토 3" in comment && "검토 1" !in comment && "검토 2" !in comment, comment)
     }
 
     @Test

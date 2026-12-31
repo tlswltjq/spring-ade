@@ -115,6 +115,9 @@ class TaskAttemptEntity(
     @Column(name = "pushed_commit", length = 64)
     var pushedCommit: String? = null,
 ) {
+    @Column(name = "review_parts", columnDefinition = "mediumtext")
+    var reviewParts: String? = null
+
     @ElementCollection
     @CollectionTable(name = "task_attempt_usage", joinColumns = [JoinColumn(name = "attempt_id")])
     @OrderBy("model")

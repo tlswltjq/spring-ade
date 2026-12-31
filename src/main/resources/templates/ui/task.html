@@ -157,6 +157,7 @@
       <div class="body">
         <th:block th:if="${attempt.failureReason != null}"><h3>이유</h3><pre th:id="|attempt-${attempt.number}-failure|" th:text="${attempt.failureReason}">이유</pre></th:block>
         <th:block th:if="${attempt.finalResponse != null}"><h3>에이전트의 마지막 말</h3><th:block th:replace="~{ui/markdown :: text(${attempt.finalResponse}, |attempt-${attempt.number}-response|, true)}"></th:block></th:block>
+        <details th:if="${attempt.reviewParts != null}" class="fold"><summary>묶음별 리뷰 원문</summary><pre th:text="${attempt.reviewParts}"></pre></details>
         <th:block th:if="${attempt.checks != null}"><h3>검증</h3><th:block th:replace="~{ui/evidence :: checks(${attempt.checks})}"></th:block></th:block>
         <th:block th:unless="${attempt.models.isEmpty()}">
           <h3>토큰</h3>
