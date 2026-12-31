@@ -77,6 +77,7 @@ class TriageNextIssueTest(
     @AfterEach
     fun clean() {
         listOf("inquiry", "issue_triage", "project_issue_flow", "issue_title", "reply", "goal", "restoration", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        jdbcClient.sql("update resource set triage_limit_until = null").update()
         classifier.reset()
         issueReader.issue = null
     }
@@ -338,9 +339,18 @@ class TriageNextIssueTest(
         val reset: Instant = Instant.now().plus(Duration.ofHours(3)).let { it.minusNanos(it.nano.toLong()) }
         classifier.behavior = { AgentResult(AgentOutcome.LIMIT_EXCEEDED, failureReason = "한도", quotas = listOf(QuotaUsage("five_hour", null, BigDecimal.ONE, "rejected", reset))) }
 
+        val shared = createProject(ProjectState.READY)
+        chooseIssueFlow.execute(viewer, shared.id, IssueFlowMode.TRIAGE)
+        issueTriageRepository.appendIfAbsent(shared.id, shared.repository.name, waiting, trusted = true, now = Instant.now())
         triageNextIssue.execute()
 
+        // 한도 응답을 저장할 때 다른 프로젝트는 건드리지 않는다. 그 프로젝트가 예약할 때 같은 자원의 한도를 확인한다.
+        assertNull(checkNotNull(issueTriageRepository.findByIssue(shared.id, 7)).nextAttemptAt)
         assertFalse(triageNextIssue.execute())
+        val deferred = checkNotNull(issueTriageRepository.findByIssue(shared.id, 7))
+        assertNotNull(deferred.nextAttemptAt)
+        assertEquals(0, deferred.attempts)
+        assertEquals(1, classifier.jobs.size)
         val unaffected = checkNotNull(issueTriageRepository.findByIssue(other.id, 7))
         assertEquals(TriageStatus.WAITING, unaffected.status)
         assertNull(unaffected.nextAttemptAt)

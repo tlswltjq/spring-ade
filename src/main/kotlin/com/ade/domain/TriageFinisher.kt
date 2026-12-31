@@ -7,6 +7,7 @@ import com.ade.storage.IssueFlowRepository
 import com.ade.storage.IssueTriageRepository
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ReplyRepository
+import com.ade.storage.ResourceRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -18,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnAppMode
 @ConditionalOnWorker
 class TriageFinisher(
+    private val resourceRepository: ResourceRepository,
     private val issueTriageRepository: IssueTriageRepository,
     private val issueFlowRepository: IssueFlowRepository,
     private val goalRepository: GoalRepository,
@@ -60,7 +62,10 @@ class TriageFinisher(
             is TriageOutcome.Retry -> issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = true, outcome.spending, now)
             is TriageOutcome.Postponed -> {
                 issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = false, outcome.spending, now)
-                if (outcome.isLimit) issueTriageRepository.postponeProject(checkNotNull(claimed.triage.repository.projectId), outcome.reason, outcome.until)
+                if (outcome.isLimit) {
+                    issueTriageRepository.postponeProject(checkNotNull(claimed.triage.repository.projectId), outcome.reason, outcome.until)
+                    resourceRepository.recordTriageLimit(claimed.assignment.reservation.resource.name, outcome.until)
+                }
             }
         }
     }
