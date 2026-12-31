@@ -31,13 +31,16 @@ class ResourceRepository(
             .param("name", name).param("until", until.toDateTime()).update()
     }
 
+    fun findTriageLimit(name: String, now: Instant): Instant? =
+        jdbcClient.sql("select triage_limit_until from resource where name = ? and triage_limit_until > ?")
+            .params(name, now.toDateTime()).query { row, _ -> checkNotNull(row.instant("triage_limit_until")) }.optional().orElse(null)
+
     // 끝난 시도는 계속 쌓이므로 실행 중인 것과 쓴 금액이 있는 것만 읽는다. 구독으로 실행한 시도에는 쓴 금액이 없다.
     // index를 MySQL이 고르게 두면 ix_task_attempt_resource를 골라 그 자원의 시도를 모두 읽을 때가 있다(끝난 시도 20,000개에서 확인).
     // 이슈 분류는 짧은 글 한 번이라 작업과 함께 실행한다. 동시에 실행하는 수에는 넣지 않고 금액만 센다.
     fun readUsage(name: String): ResourceUsage = jdbcClient.sql(
         """
-        select sum(running) as running, coalesce(sum(reserved_usd), 0) as reserved_usd, coalesce(sum(charged_usd), 0) as charged_usd,
-               (select triage_limit_until from resource where name = :name) as triage_limit_until
+        select sum(running) as running, coalesce(sum(reserved_usd), 0) as reserved_usd, coalesce(sum(charged_usd), 0) as charged_usd
           from (select count(*) as running, sum(reserved_usd) as reserved_usd, null as charged_usd from task_attempt where resource_name = :name and status = 'RUNNING'
                 union all
                 select 0, null, sum(charged_usd) from task_attempt force index (ix_task_attempt_charged) where resource_name = :name and charged_usd is not null
@@ -50,7 +53,7 @@ class ResourceRepository(
                 union all
                 select 0, null, sum(charged_usd) from issue_triage force index (ix_issue_triage_charged) where resource_name = :name and charged_usd is not null) used
         """,
-    ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd"), row.instant("triage_limit_until")) }.single()
+    ).param("name", name).query { row, _ -> ResourceUsage(row.getInt("running"), row.getBigDecimal("reserved_usd"), row.getBigDecimal("charged_usd")) }.single()
 
     // 한도의 종류마다 가장 나중에 끝난 시도에서 읽은 값. group by에 자원의 이름이 있어야 MySQL이 index에서 종류마다 마지막 하나만 읽는다.
     fun findLastQuotas(name: String): List<LastQuota> = jdbcClient.sql(

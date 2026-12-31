@@ -31,10 +31,10 @@ class ResourceState(
 
     // 한도 때문에 쉬는 중이면 그 이유와 다시 쓸 때. 예산은 보지 않는다.
     fun findPause(now: Instant): UnavailableResource? {
-        val limits = listOfNotNull(lastLimit?.expectedReset, usage.triageLimitUntil)
-        val until: Instant = (quotas.filter { it.exceeds(resource.maxUtilization) }.map { it.expectedReset } + limits)
+        val limited: Boolean = lastLimit != null && lastLimit.expectedReset > now
+        val until: Instant = (quotas.filter { it.exceeds(resource.maxUtilization) }.map { it.expectedReset } + listOfNotNull(lastLimit?.expectedReset))
             .maxOrNull()?.takeIf { it > now } ?: return null
-        return UnavailableResource(resource, if (limits.any { it > now }) UnavailableReason.LIMIT else UnavailableReason.QUOTA, until)
+        return UnavailableResource(resource, if (limited) UnavailableReason.LIMIT else UnavailableReason.QUOTA, until)
     }
 }
 

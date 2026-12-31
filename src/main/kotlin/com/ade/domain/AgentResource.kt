@@ -200,5 +200,4 @@ class ResourceUsage(
     val reservedUsd: BigDecimal,
     // 끝난 시도와 분석이 쓴 것으로 적은 금액의 합.
     val chargedUsd: BigDecimal,
-    val triageLimitUntil: java.time.Instant? = null,
 )

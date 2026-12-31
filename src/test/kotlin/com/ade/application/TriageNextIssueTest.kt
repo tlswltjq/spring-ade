@@ -18,6 +18,7 @@ import com.ade.domain.IssueTriage
 import com.ade.domain.OpenIssue
 import com.ade.domain.Project
 import com.ade.domain.ProjectState
+import com.ade.domain.ResourceReader
 import com.ade.domain.QuotaUsage
 import com.ade.domain.TriageDecision
 import com.ade.domain.TriageLabeler
@@ -61,6 +62,7 @@ class TriageNextIssueTest(
     @param:Autowired private val issueTriageRepository: IssueTriageRepository,
     @param:Autowired private val inquiryRepository: InquiryRepository,
     @param:Autowired private val limits: TriageLimits,
+    @param:Autowired private val resourceReader: ResourceReader,
     @param:Autowired private val agentResources: AgentResources,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) : ProjectAppTest() {
@@ -351,6 +353,8 @@ class TriageNextIssueTest(
         assertNotNull(deferred.nextAttemptAt)
         assertEquals(0, deferred.attempts)
         assertEquals(1, classifier.jobs.size)
+        // 분류의 한도만으로 일반 작업이나 분석의 자원 선택이 달라지지 않는다.
+        assertNull(resourceReader.read(agentResources.findFor(testAgent())).findObstacle(testAgent(), Instant.now()))
         val unaffected = checkNotNull(issueTriageRepository.findByIssue(other.id, 7))
         assertEquals(TriageStatus.WAITING, unaffected.status)
         assertNull(unaffected.nextAttemptAt)
