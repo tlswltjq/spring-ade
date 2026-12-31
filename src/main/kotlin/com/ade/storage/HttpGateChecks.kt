@@ -23,7 +23,8 @@ class HttpGateChecks(private val api: GitHubApi) : GateChecks {
         if (page.num("total_count") > 100) return@callGitHub null
         val run = page.path("workflow_runs").filter { run ->
             run.str("head_sha") == context.head && run.str("event") == "pull_request" &&
-                run.path("pull_requests").any { it.num("number") == context.number.toLong() && it.path("base").path("repo").num("id") == context.repositoryId && it.path("base").str("ref") == context.branch }
+                run.path("pull_requests").any { it.num("number") == context.number.toLong() && it.path("base").path("repo").num("id") == context.repositoryId && it.path("base").str("ref") == context.branch &&
+                    it.path("base").str("sha") == context.base }
         }.maxByOrNull { it.num("id") } ?: return@callGitHub null
         val id = run.num("id")
         val attempt = run.num("run_attempt")

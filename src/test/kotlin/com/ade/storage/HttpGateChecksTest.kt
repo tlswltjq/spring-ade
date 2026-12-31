@@ -30,7 +30,7 @@ class HttpGateChecksTest {
                     "{}"
                 }
                 path.endsWith("/check-runs") -> """{"check_runs":$runs}"""
-                path.endsWith("/runs") -> """{"workflow_runs":[{"id":5,"run_attempt":2,"head_sha":"abc","event":"pull_request","status":"completed","conclusion":"success","pull_requests":[{"number":$number,"base":{"repo":{"id":1},"ref":"main"}}]}]}"""
+                path.endsWith("/runs") -> """{"workflow_runs":[{"id":5,"run_attempt":2,"head_sha":"abc","event":"pull_request","status":"completed","conclusion":"success","pull_requests":[{"number":$number,"base":{"repo":{"id":1},"ref":"main","sha":"def"}}]}]}"""
                 path.endsWith("/5/attempts/2/jobs") -> """{"jobs":[{"name":"ci","conclusion":"$job"}]}"""
                 path == "/rules/branches/main" -> """[{"ruleset_id":1,"type":"pull_request"},{"ruleset_id":1,"type":"deletion"},{"ruleset_id":1,"type":"non_fast_forward"},
                     {"ruleset_id":1,"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"ci","integration_id":15368},{"context":"ADE / Review","integration_id":42},{"context":"ADE / Merge Policy","integration_id":42}]}},
@@ -52,6 +52,7 @@ class HttpGateChecksTest {
     @Test
     fun onlyCurrentPrAttemptPasses() {
         assertEquals(GateCi("5/2", true, true), checks.ci(repo, ctx))
+        assertNull(checks.ci(repo, ctx.copy(base = "new-base")))
         job = "skipped"
         assertFalse(checkNotNull(checks.ci(repo, ctx)).passed)
         number = 13
