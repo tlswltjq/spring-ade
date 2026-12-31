@@ -327,8 +327,11 @@ class TriageNextIssueTest(
     }
 
     @Test
-    @DisplayName("사용 한도에 도달하면 초기화될 때까지 다른 이슈도 기다린다")
+    @DisplayName("사용 한도에 도달하면 같은 프로젝트의 다른 이슈만 함께 기다린다")
     fun waitsForLimit() {
+        val other = createProject(ProjectState.READY)
+        val waiting = OpenIssue(7, "다른 프로젝트", IssueAuthor("octo", "OWNER"), emptySet(), emptyList(), Instant.now())
+        issueTriageRepository.appendIfAbsent(other.id, other.repository.name, waiting, trusted = true, now = Instant.now())
         open(1)
         open(2)
         collectNewIssues.execute()
@@ -338,6 +341,10 @@ class TriageNextIssueTest(
         triageNextIssue.execute()
 
         assertFalse(triageNextIssue.execute())
+        val unaffected = checkNotNull(issueTriageRepository.findByIssue(other.id, 7))
+        assertEquals(TriageStatus.WAITING, unaffected.status)
+        assertNull(unaffected.nextAttemptAt)
+        assertNull(unaffected.failureReason)
         assertEquals(listOf(reset, reset), listOf(triageOf(1), triageOf(2)).map { it.nextAttemptAt })
         assertEquals(0, triageOf(1).attempts)
     }

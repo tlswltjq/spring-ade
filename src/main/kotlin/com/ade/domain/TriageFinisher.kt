@@ -60,7 +60,7 @@ class TriageFinisher(
             is TriageOutcome.Retry -> issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = true, outcome.spending, now)
             is TriageOutcome.Postponed -> {
                 issueTriageRepository.postpone(id, outcome.reason, outcome.until, counts = false, outcome.spending, now)
-                if (outcome.isLimit) issueTriageRepository.postponeAll(outcome.reason, outcome.until)
+                if (outcome.isLimit) issueTriageRepository.postponeProject(checkNotNull(claimed.triage.repository.projectId), outcome.reason, outcome.until)
             }
         }
     }

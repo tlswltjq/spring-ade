@@ -145,10 +145,10 @@ class IssueTriageRepository(
         ).params(values).param("now", now.toDateTime()).param("estimated", spending.estimatedUsd).param("charged", spending.chargedUsd).param("id", id.value).update()
     }
 
-    // 자원을 지금 쓸 수 없다. 기다리는 것을 모두 그때까지 미룬다.
-    fun postponeAll(reason: String, until: Instant) {
-        jdbcClient.sql("update issue_triage set failure_reason = :reason, next_attempt_at = :until where status = 'WAITING' and (next_attempt_at is null or next_attempt_at < :until)")
-            .param("reason", reason).param("until", until.toDateTime()).update()
+    // 자원을 지금 쓸 수 없다. 이 프로젝트에서 기다리는 것을 모두 그때까지 미룬다.
+    fun postponeProject(projectId: ProjectId, reason: String, until: Instant) {
+        jdbcClient.sql("update issue_triage set failure_reason = :reason, next_attempt_at = :until where project_id = :project and status = 'WAITING' and (next_attempt_at is null or next_attempt_at < :until)")
+            .param("project", projectId.value).param("reason", reason).param("until", until.toDateTime()).update()
     }
 
     // 서버가 끝을 저장하지 못한 채 멈춘 것. 한 thread만 분류하므로, 그 thread가 새로 시작하기 전에 부르면 RUNNING은 모두 끊긴 것이다.
