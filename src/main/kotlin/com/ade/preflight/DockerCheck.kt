@@ -92,6 +92,7 @@ class DockerCheck(
             resources.map {
                 when (it.type) {
                     ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY -> AgentCli.CLAUDE
+                    ResourceType.CODEX_SUBSCRIPTION -> AgentCli.CODEX_CHATGPT
                     ResourceType.OPENAI_API_KEY -> AgentCli.CODEX
                 }
             }.distinct().ifEmpty { listOf(AgentCli.CLAUDE) }

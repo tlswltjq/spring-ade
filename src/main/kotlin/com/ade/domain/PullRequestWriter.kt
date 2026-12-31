@@ -206,16 +206,61 @@ class PullRequestWriter {
         "서버를 백업에서 복구해 이 작업의 결과를 확인할 수 없습니다. 위에 이미 결과를 남긴 댓글이 있다면 그 내용이 맞습니다. 없다면 $again"
 
     // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
-    // mentions는 GitHub가 알려 줄 사람의 이름이다.
-    fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList()): String = buildString {
+    // mentions는 GitHub가 알려 줄 사람의 이름이다. note는 질문 뒤에 덧붙일 글이다.
+    // removal은 답변 없이 needs-human 라벨만 떼면 무엇을 할지다. 여기에 알린 대로 한다(LabelAnswerer).
+    fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList(), note: String? = null, removal: UnansweredRemoval = UnansweredRemoval.HAND_OVER): String = buildString {
         val label: String = inquiry.id.label
         append(mention(mentions))
-        append("**$label. 답변이 필요합니다.** 답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다.\n\n")
+        append("**$label. 답변이 필요합니다.** ${if (inquiry.subject is InquirySubject.Triage) "${TriageResult.QUESTION_NOTICE} 그때까지 이 이슈의 작업은 시작하지 않고, 다른 이슈는 계속 진행합니다." else "답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다."}\n\n")
+        append(if (inquiry.isAnsweredByLabel) waysToAnswer(inquiry, removal) else commandsToAnswer(inquiry))
+        // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
+        append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
+        note?.let { append("\n\n$it") }
+    }
+
+    private fun waysToAnswer(inquiry: Inquiry, removal: UnansweredRemoval): String = with(inquiry.content) {
+        val label: String = inquiry.id.label
+        val choosing: String = if (options.isEmpty()) "" else " 선택지를 고르려면 번호를 적고, 조건이 있으면 다음 줄에 적어 주세요. (예: `${recommended ?: 1}`)"
+        "1. 답변을 댓글로 작성해 주세요.$choosing 답변을 기다리는 질문이 여러 개면 `$label ${if (options.isEmpty()) "답변 내용" else "${recommended ?: 1}"}`처럼 질문의 번호를 앞에 적어 주세요.\n" +
+            "2. 댓글을 작성한 뒤 $NEEDS_HUMAN 라벨을 떼 주세요. 라벨을 떼면 댓글을 읽고 이어서 진행합니다.\n\n" +
+            "${unanswered(removal, recommended)} ADE 화면에서도 답변할 수 있습니다.\n\n"
+    }
+
+    private fun unanswered(removal: UnansweredRemoval, recommended: Int?): String = when (removal) {
+        UnansweredRemoval.FOLLOW_RECOMMENDATION -> recommendation(checkNotNull(recommended))
+        UnansweredRemoval.HAND_OVER -> HANDOVER
+        UnansweredRemoval.ASK_AGAIN -> "목표의 질문은 댓글 없이 라벨만 떼면 라벨을 다시 붙입니다."
+    }
+
+    // 질문의 댓글에서, 라벨만 떼면 이 번호로 진행한다고 알렸는지.
+    fun tellsRecommendation(body: String, number: Int): Boolean = tells(body, recommendation(number))
+
+    private fun recommendation(number: Int): String = "댓글 없이 라벨만 떼면 추천한 ${number}번으로 진행합니다."
+
+    // 질문의 댓글에서, 라벨만 떼면 그 사람에게 넘긴다고 알렸는지.
+    fun tellsHandover(body: String): Boolean = tells(body, HANDOVER)
+
+    // 답하는 방법은 질문의 제목(###)보다 앞에 적는다. 그 뒤는 모델이 쓴 글이라, 같은 문장이 있어도 서버가 알린 것이 아니다.
+    private fun tells(body: String, sentence: String): Boolean = sentence in body.substringBefore("\n### ")
+
+    // 댓글 없이 라벨을 뗀 사람에게 넘겼다. 작업을 취소했으면 다시 맡기는 방법은 그 작업을 취소했다는 댓글이 알린다.
+    fun handedOver(login: String, questions: List<Inquiry>): String = buildString {
+        val isTriage: Boolean = questions.all { it.subject is InquirySubject.Triage }
+        append("`$login`님이 댓글 없이 $NEEDS_HUMAN 라벨을 떼어 `$login`님을 담당자로 지정했습니다. ADE는 질문(${questions.joinToString(", ") { it.id.label }})을 취소하고, ")
+        append(if (isTriage) "이 이슈를 더 분류하거나 시작하지 않습니다." else "질문한 작업을 취소합니다.")
+        if (isTriage) append("\n\nADE에 다시 맡기려면 담당자를 해제한 뒤 $LABEL_AGAIN")
+    }
+
+    // 댓글 없이 라벨을 뗐지만, 질문을 본 뒤에 붙인 `ade` 라벨이 있어 사람에게 넘기지 않았다.
+    fun leftToAde(login: String, labeler: String, questions: List<Inquiry>): String =
+        "`$login`님이 댓글 없이 $NEEDS_HUMAN 라벨을 뗐습니다. 질문한 뒤에 `$labeler`님이 붙인 `ade` 라벨이 있어 담당자로 지정하지 않았습니다. " +
+            "질문(${questions.joinToString(", ") { it.id.label }})을 취소하고, 답변 없이 작업을 시작합니다."
+
+    private fun commandsToAnswer(inquiry: Inquiry): String = buildString {
+        val label: String = inquiry.id.label
         val recommended: Int = inquiry.content.recommended ?: 1
         if (inquiry.content.options.isNotEmpty()) append("- 선택지를 고르려면 여기에 `/ade $label $recommended`처럼 번호만 적은 댓글을 작성해 주세요. 번호 뒤에 다른 내용을 적으면 선택이 아니라 직접 작성한 답변으로 처리합니다. 선택지에 조건을 덧붙이려면 ADE 화면에서 답변해 주세요.\n")
         append("- ${if (inquiry.content.options.isEmpty()) "답변하려면" else "다른 의견이 있으면"} `/ade $label` 뒤에 내용을 적어 주세요. 가장 먼저 받은 답변 하나만 반영합니다.${inquiry.decider?.let { " 여기에서는 `$it`의 답변만 받습니다." }.orEmpty()}\n- ADE 화면에서도 답변할 수 있습니다.\n\n")
-        // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
-        append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
     }
 
     // 댓글의 맨 앞에서 이름을 부른다. 부를 사람이 없으면 빈 글이다.
@@ -229,11 +274,13 @@ class PullRequestWriter {
         content.reason?.let { append("\n\n${if (content.recommended != null) "추천 이유: " else ""}$it") }
     }
 
-    // 어디에서 답했든 질문을 단 곳에 남긴다.
-    fun inquiryAnswered(inquiry: Inquiry): String = "${inquiry.id.label}에 대한 답변을 확인했습니다. 이어서 진행합니다.\n\n${answerOf(inquiry)}"
+    // 어디에서 답했든 질문을 단 곳에 남긴다. note는 어떻게 받은 답인지다.
+    fun inquiryAnswered(inquiry: Inquiry, note: String? = null): String =
+        "${note ?: "${inquiry.id.label}에 대한 답변을 확인했습니다."} ${if (inquiry.subject is InquirySubject.Triage) "답변을 반영해 이슈를 다시 분류합니다." else "이어서 진행합니다."}\n\n${answerOf(inquiry)}"
 
     fun inquiryWithdrawn(inquiry: Inquiry): String =
-        if (inquiry.decider == null) "${inquiry.id.label}에는 답변하지 않으셔도 됩니다. 질문했던 작업이 끝났거나 취소됐습니다." else "대기 중이던 승인 요청(${inquiry.id.label})을 취소했습니다. 요청한 뒤에 PR이나 작업의 상태가 바뀌었습니다. 결정이 필요한 사항이 남아 있으면 새로 요청합니다."
+        if (inquiry.subject is InquirySubject.Triage) "${inquiry.id.label}에는 답변하지 않으셔도 됩니다. 이 이슈의 작업을 이미 접수했거나, 이슈를 닫았거나, 이슈 자동 처리를 껐습니다."
+        else if (inquiry.decider == null) "${inquiry.id.label}에는 답변하지 않으셔도 됩니다. 질문했던 작업이 끝났거나 취소됐습니다." else "대기 중이던 승인 요청(${inquiry.id.label})을 취소했습니다. 요청한 뒤에 PR이나 작업의 상태가 바뀌었습니다. 결정이 필요한 사항이 남아 있으면 새로 요청합니다."
 
     private fun answerOf(inquiry: Inquiry): String {
         val answer: InquiryAnswer = checkNotNull(inquiry.answer)
@@ -273,6 +320,7 @@ class PullRequestWriter {
 
     private fun howToAnswer(inquiry: Inquiry): String {
         val label: String = inquiry.id.label
+        if (inquiry.isAnsweredByLabel) return "답변을 댓글로 새로 작성한 뒤 $NEEDS_HUMAN 라벨을 떼 주세요."
         return if (inquiry.content.options.isEmpty()) "`/ade $label` 뒤에 답변을 적은 댓글을 새로 작성해 주세요." else "`/ade $label ${inquiry.content.recommended ?: 1}`처럼 번호를 적거나 `/ade $label` 뒤에 내용을 적은 댓글을 새로 작성해 주세요."
     }
 
@@ -415,6 +463,8 @@ class PullRequestWriter {
 
     companion object {
         private const val UNKNOWN = "원인을 확인하지 못했습니다."
+        private val NEEDS_HUMAN = "`${IssueLabel.NEEDS_HUMAN.text}`"
+        private const val HANDOVER = "댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고, ADE는 이 질문과 질문한 작업을 취소합니다."
         private const val LABEL_AGAIN = "이슈에 `ade` 라벨을 다시 붙여 주세요. 이미 붙어 있으면 뗐다가 다시 붙이면 됩니다. 이슈가 열려 있고 담당자가 없어야 하며, ADE의 '이슈 자동 처리'가 켜져 있어야 합니다."
         private const val ANALYZE_AGAIN = "다시 요청하려면 `/ade 분석`이라고 새로 작성해 주세요."
 

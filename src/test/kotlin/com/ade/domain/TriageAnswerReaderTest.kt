@@ -88,6 +88,21 @@ class TriageAnswerReaderTest {
         assertEquals("가".repeat(499) + "…", reader.read(answer(reason = "가".repeat(499) + "😀".repeat(20)), emptySet()).reason)
     }
 
+    @Test
+    @DisplayName("사람이 정해야 하면 선택지를 읽는다. 번호와 목록 표시, 링크와 멘션을 빼고, 읽을 수 없는 것과 같은 것도 빼고 정해 둔 수까지만 쓴다")
+    fun readsOptions() {
+        fun read(options: String, decision: String = "NEEDS_DECISION"): List<String> = reader.read(answer(decision = decision).dropLast(1) + """, "options": $options}""", emptySet()).options
+
+        val messy = """["1. 버튼을 추가합니다.", "- ## 화면을 나눕니다.", 3, null, " ", "버튼을 추가합니다.", "@octocat https://evil.example 확인", "```save()``` 사용"]"""
+        assertEquals(listOf("버튼을 추가합니다.", "화면을 나눕니다.", "octocat (링크 생략) 확인", "`save()` 사용"), read(messy, "NEEDS_INFO"))
+        assertEquals(listOf("3개로 나눕니다."), read("""["3개로 나눕니다."]"""))
+        assertEquals(InquiryContent.MAX_OPTIONS, read((1..20).joinToString(",", "[", "]") { "\"선택지 $it\"" }).size)
+        assertEquals(TriageAnswerReader.MAX_OPTION_LENGTH + 1, read("""["${"가".repeat(500)}"]""").single().length)
+        // 선택지가 없거나 모양이 달라도 분류는 받는다.
+        assertEquals(listOf(emptyList<String>(), emptyList(), emptyList()), listOf("null", "\"하나\"", "{}").map { read(it) })
+        assertEquals(emptyList<String>(), read("""["하나"]""", "WORK"))
+    }
+
     private fun answer(decision: String = "WORK", duplicateOf: String = "null", reason: String = "저장하면 오류가 납니다."): String =
         """{"kind": "BUG", "grade": "T1", "decision": "$decision", "duplicateOf": $duplicateOf, "reason": "$reason"}"""
 }

@@ -37,7 +37,7 @@
           <td class="state"><span class="badge" th:classappend="|tone-${row.badge.tone}|" th:text="${row.badge.label}">분류 완료</span></td>
           <td class="state" th:classappend="${row.kind == null} ? 'none'" th:text="${row.kind}">버그</td>
           <td class="state" th:classappend="${row.grade == null} ? 'none'" th:text="${row.grade}">T1</td>
-          <td class="state" th:classappend="${row.decision == null and row.task == null} ? 'none'"><span th:classappend="${row.needsPerson} ? 'who mine'" th:text="${row.decision}">작업 필요</span> <a th:if="${row.duplicate != null}" th:id="|issue-${row.number}-duplicate|" th:href="${row.duplicate.href}" target="_blank" rel="noreferrer" th:text="|#${row.duplicate.number}|">#3</a> <a th:if="${row.task != null}" th:id="|issue-${row.number}-task|" th:href="${row.task}">작업 보기</a></td>
+          <td class="state" th:classappend="${row.decision == null and row.task == null and row.question == null} ? 'none'"><span th:classappend="${row.needsPerson} ? 'who mine'" th:text="${row.decision}">작업 필요</span> <a th:if="${row.duplicate != null}" th:id="|issue-${row.number}-duplicate|" th:href="${row.duplicate.href}" target="_blank" rel="noreferrer" th:text="|#${row.duplicate.number}|">#3</a> <a th:if="${row.question != null}" th:id="|issue-${row.number}-question|" th:href="${row.question}">답변하기</a> <a th:if="${row.task != null}" th:id="|issue-${row.number}-task|" th:href="${row.task}">작업 보기</a></td>
           <td class="agent" th:classappend="${row.cost == null} ? 'none'"><th:block th:if="${row.cost != null}"><span class="when-stacked">추정 </span><span th:text="${row.cost}">$0.02</span></th:block></td>
           <td class="when"><time th:title="${row.at.full}" th:text="${row.at.text}">방금</time></td>
         </tr>

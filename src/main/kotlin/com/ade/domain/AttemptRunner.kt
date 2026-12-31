@@ -122,7 +122,7 @@ class AttemptRunner(
                 CANCELED_BEFORE_START
             } else {
                 agentStarted = true
-                activityRecorder.open(claimed.attempt.id).use { agentRunner.run(job.reporting(it::add)) }
+                activityRecorder.open(claimed.attempt.id).use { agentRunner.runWithReviewParts(job.reporting(it::add)) }
             }
         } catch (e: FixDroppedException) {
             throw e

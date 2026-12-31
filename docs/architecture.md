@@ -86,7 +86,7 @@ stateDiagram-v2
 
 앞의 작업은 여럿일 수 있고(`task_prior`), 모두 끝나야 꺼낸다. 하나라도 멈추면 그것이 풀릴 때까지 시작하지 않는다. 끝났는지는 저장해 두지 않고 꺼낼 때마다 SQL로 본다(`TaskSql`). 연 PR이 `MERGED`거나, `NO_CHANGES`이고 `no_change_result`가 `EXPLAINED`나 `UNCONFIRMED`가 아니면 끝난 것이다. 그 둘은 실패한 작업처럼 멈춘 것으로 보고, 사람이 끝난 것으로 하거나(`NoChangeAcceptor`) 새로 맡기면 이어진다. 값이 없는 것은 이 규칙이 생기기 전의 작업이고 끝난 것이다. `PriorTask`와 `NoChangeResult.opensFollowers`가 같은 조건의 Kotlin 쪽이다. 이유를 보여 줄 때(`WaitReader`)와 셀 때(`RunStateRepository`)도 같은 조건을 쓴다. PR의 병합은 `PullRequestTracker`가 알아챈다.
 
-agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다.
+agent를 실행하는 쪽은 이렇게 이어진다. `CliAgentRunner`가 실행기를 고르고, `ClaudeCliAgentRunner`와 `CodexCliAgentRunner`가 명령과 결과를 다루고, `DockerAgentContainers`가 container를 띄운다. 출력을 읽는 것은 `ClaudeOutput`과 `CodexSession`이다. ChatGPT 구독으로 실행할 때는 `CodexLogins`가 서버의 로그인 폴더를 읽고, 만료가 가까우면 갱신한 뒤 agent에 넣을 사본을 만든다.
 
 agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에 넘긴다. 모르는 모양은 넘어간다. `ActivityTrail`은 시도마다 thread 하나를 두고, 새로 한 일이 있을 때만 3초에 한 번 `attempt_activity`에 마지막 것을 적는다. 출력을 읽는 thread는 DB를 기다리지 않고, 적지 못해도 실행은 그대로 한다. 외래 키가 없는 것은 일부러다. 있으면 적을 때마다 `task_attempt`의 행을 잠가 시도를 끝내는 트랜잭션과 서로 기다린다. 그래서 늦게 적힐 수 있고, 읽을 때 `RUNNING`인 시도의 것만 본다.
 
@@ -103,6 +103,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 새 이슈를 분류할 것으로 접수하고 붙이지 못한 라벨 붙이기(`IssueCollector`, `TriageLabeler`). `ade.mode=app`에만, `TriageScheduler`에 있다 | 1분마다 |
 | `ade` 라벨이 붙은 이슈의 작업 시작과 취소(`IssueAssigner`). 위와 같다 | 1분마다. 접수한 바로 뒤 |
+| `needs-human` 라벨을 붙이고 떼기, 라벨을 뗀 것을 답으로 받기(`NeedsHumanKeeper`). 위와 같다 | 1분마다. 다른 일과 따로 돈다 |
 | 접수한 이슈 분류(`TriageNextIssue`). 위와 같다 | 끝나고 1초 뒤. 하나만 돈다 |
 | 작업을 맡긴 이슈 가운데 제목을 모르는 것 읽기(`IssueTitleCollector`) | 1분마다. 저장소마다 20개까지 |
 | 적어 둔 답을 이슈와 PR에 달기(`ReplySender`) | 1분마다 |
@@ -197,6 +198,7 @@ PR을 어디까지 맡을지는 `ReviewMode` 하나(`project_auto_merge.mode`)�
 - 기준 branch의 CI가 도는 중이거나 실패해 있거나, 방금 병합한 것의 CI가 아직 시작하지 않았으면 다음 PR을 병합하지 않는다. 실패가 어느 PR의 것인지 가리기 위해서다. CI가 취소됐거나 10분보다 늦게 시작하면 가리지 못할 수 있다.
 - 기준 branch의 CI는 그 branch에 push해 돈 것만 본다(`CiRuns.readPushStatus`). 예약이나 댓글로 도는 workflow도 기준 branch의 마지막 commit에 기록된다.
 
+- 분할 리뷰는 같은 커밋과 작업 공간에서 지정된 리뷰어를 여러 번 실행합니다. 파일 이름으로 구현과 테스트를 가까이 배치하고 파일 단위로 묶습니다. 각 호출에 전체 파일 목록, 담당 변경 내용, 이전 리뷰와 검사 결과를 전달합니다. 종합 리뷰에서는 전체 파일 목록과 묶음별 보고서를 주고 저장소에서 의존 관계를 확인하게 합니다. 서버는 가장 높은 등급을 유지하고 담당자 확인, 수정 요청, 통과 순으로 판정을 적용합니다. 사용량은 모델별로 합산합니다. 중간에 비용을 확인하지 못하면 다음 호출을 중단합니다.
 - 리뷰는 고치기와 같은 줄, 예약, 취소, 복구를 쓴다. 다른 것은 다섯이다. agent를 띄우기 전에 검증하고(아래), 에이전트가 규칙에 적은 것이고(`AgentReader.findForTask`), prompt는 `MergeReviewPromptWriter`가 쓰고, 끝난 답은 검증하거나 push하지 않고 `MergeReviewRecorder`가 읽고, 실패해도 작업을 `FAILED`로 두지 않는다(`TaskMover`).
 - 리뷰어에게는 테스트를 실행할 권한을 주지 않는다. PR의 코드가 리뷰어와 같은 container에서 같은 사용자로 돌면, 리뷰어의 process나 읽을 파일을 바꿔 답을 지어낼 수 있다. 대신 `ReviewVerifier`가 리뷰할 commit을 검증 container에서 실행해 출력까지 prompt에 넣고, 작업 공간을 새로 만든 뒤 리뷰어를 띄운다. 바뀐 파일만 치우면 git이 알려 주지 않는 것(폴더 안의 `.git` 등)이 남아, 거기 적힌 명령이 리뷰어의 container에서 돌 수 있다. 실패하면 리뷰어를 띄우지 않는다. push하기 전에 통과한 것도 다시 한다. push한 commit에는 그 검증이 바꾼 파일까지 들어 있다. 검증하는 동안 리뷰어가 쓸 자원의 자리는 쥐고 있다.
 - 끝내지 못한 리뷰(`TaskFix.isReviewUnfinished`)는 한 번만 더 한다(`AutoMergeJudge.findReview`). 마지막으로 PR의 코드를 고친 뒤(`afterLastChange`)의 것을 리뷰어마다 센다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 새로 세면 거듭 실패하던 PR이 한 번 통과했을 때 병합된다. 같은 까닭으로 사이에 통과한 리뷰가 있어도 새로 세지 않는다. 사람이 commit을 더한 PR은 사람이 병합하므로 commit마다 센다. 테스트가 가끔 실패하거나 agent가 답하지 않은 것은 commit의 잘못이 아닐 수 있다. 기다리는 동안 차례는 다른 PR에 내준다. 금액의 상한, 설정, 막힌 프로젝트, 거듭 끊긴 실행이면 다시 하지 않는다. 이것은 `TaskMover`가 정해 `report`의 처음에 적는다. 다시 할 수 있다는 표시(`FixResult.REVIEW_REPEATABLE`)가 있는 것만 다시 하므로, 표시가 없는 옛 기록은 사람에게 넘긴 채로 둔다. 앞의 리뷰가 검증에서 실패했으면 이번에 통과했어도 그 기록을 리뷰어에게 넘긴다. PR이 가끔 실패하는 코드를 만들었을 수 있다. 리뷰어가 넘기거나 지적한 것은 그 commit의 것이면 언제 것이든 그대로 친다. 고친 뒤에 사람이 앞의 commit으로 되돌려도 다시 묻지 않는다. 통과시킨 것은 그 뒤에 코드를 고치거나, 다른 리뷰가 넘기거나 지적하거나, 사람이 댓글로 시킨 적이 없을 때만 친다. commit이 바뀌거나 사람이 리뷰할 에이전트를 바꾸면 새로 리뷰하되, 앞에서 넘긴 이유와 실패한 검증을 그 뒤에 무엇이 바뀌었는지와 함께 리뷰어에게 넘긴다(`MergeReviewPromptWriter.writeEarlier`). `/ade`로 시켜 고친 뒤에도 넘긴다. 충돌만 풀게 했을 수 있다.
@@ -309,6 +311,26 @@ flowchart LR
 - 답을 받는 것은 `IssueRequestSubmitter`다. 답이나 거절한 이유를 댓글을 처리한 것(`issue_request`)과 한 트랜잭션에서 적는다. 읽은 뒤에 다른 곳에서 먼저 답했으면 되돌리고 다시 읽어 받은 답을 알린다.
 - `AutoMerger`는 받은 답을 남은 의견으로 세지 않는다. 받지 않은 다른 답은 의견이라 사람에게 넘긴다.
 - 작업이 `ASKED`에서 취소나 실패로 끝나면 `TaskMover`가 열린 질문을 거두고(`WITHDRAWN`), 질문을 단 곳에 답하지 않아도 된다고 남긴다(`InquiryWithdrawer`). 답할 사람에게 끝난 일의 질문이 남지 않는다.
+
+### needs-human 라벨
+
+`NeedsHumanKeeper`가 1분마다 프로젝트마다 사람을 기다리는 이슈와 PR(`PersonWait`)을 DB에서 다시 계산해 라벨을 맞춘다. 기다리는 것은 GitHub에 단 열린 질문과 자동 병합이 `HELD`로 넘긴 PR이다. 답하거나 취소하는 쪽은 라벨을 신경 쓰지 않아도 된다. 질문이 닫히면 다음 차례에 라벨이 떨어진다.
+
+- 라벨을 붙인 것은 `needs_human_label`에 적는다. 여기에 없는 라벨은 사람이 붙인 것이라 떼지 않고 답으로도 읽지 않는다. 사람이 먼저 붙여 둔 이슈에 질문하면 `by_person`으로 적어, 기다릴 것이 없어져도 떼지 않는다.
+- 라벨이 없으면 누가 뗐는지 이슈의 이벤트에서 읽는다. 사람이 뗐으면 `LabelAnswerer`가 댓글을 읽어 답을 정하고(`WrittenAnswer`) `InquiryDesk.answer`로 보낸다. 이미 받은 답이 있으면 그것을 따른다. 뗀 기록 없이 라벨이 사라졌으면 기록이 늦은 것일 수 있어, 두 번 연속 그럴 때만 다시 붙인다.
+- **뜻이 분명하지 않으면 저장하지 않고 다시 묻는다.** 받은 답은 바꿀 수 없고, 다시 묻는 것은 댓글 하나로 끝나기 때문이다. 댓글을 질문별로 나누는 것은 `AnswerPart`, 고른 번호와 덧붙인 말을 가르는 것은 `AnswerStatement`, 번호를 읽고 의심스러운 말을 찾는 것은 `ChosenOption`이다. 번호를 고른 뒤 쓴 글이 다른 선택지를 말하거나 고른 것을 물리면 받지 않는다. 모든 표현을 알아볼 수는 없으므로, 번호 말고 쓴 글은 늘 답에 함께 남긴다. 작업하는 agent에게는 덧붙인 말이 고른 선택지와 어긋나면 덧붙인 말을 따르고, 멈추라는 뜻이거나 알 수 없으면 다시 물으라고 시킨다(`PromptWriter`).
+- 서버가 목표를 계속할지 물은 것(`GoalObstacle`)은 번호나 멈추라는 말로만 답한다. 글로 받으면 무슨 뜻이든 계속하라는 답이 된다. 나누는 agent가 물은 것도, 멈추라는 뜻일 수 있는 말에 다른 말이 섞여 있으면 받지 않는다. 멈춘 목표는 되돌릴 수 없고, 놓치면 멈추라는 목표를 계속한다. 그래서 넓게 찾고(`AnswerStatement.stopPhrase`), 어느 말 때문인지 알려 준다.
+- 받지 않은 댓글을 다시 읽지 않게, 그때까지 읽은 때를 `read_until`에 적는다. 안 적으면 다른 질문이 먼저 끝났을 때 앞에서 거절한 "2"가 남은 질문의 답이 된다. 거절한 이유의 댓글은 라벨을 다시 붙이기 전에 저장하고, 같은 라벨 제거에는 한 번만 단다.
+- 댓글이 없다고 보는 것은 새로 쓴 댓글이 정말 하나도 없을 때뿐이다. 다른 질문에만 답한 댓글이 있으면 답이 남았다고 먼저 알린다.
+- 댓글 없이 라벨만 뗀 것은 그 사람이 직접 맡겠다는 뜻으로 본다. `IssueHandover`가 그 사람을 GitHub의 담당자로 지정하고, 질문을 취소하고, 질문한 작업을 `CANCELED`로 옮긴다. 담당자가 있는 이슈는 ADE가 시작하지 않는다는 기존 할당 규칙(`OpenIssue.isForAde`)에 맡기는 것이라, 질문의 종류마다 따로 정할 것이 없다. 분류하다가 물은 이슈는 분류를 끝난 것으로 두어 다시 분류하지 않는다.
+- 넘기기 전에 두 가지를 확인한다. 질문이 이미 끝났으면 담당자를 지정하지 않는다. 화면에서 답을 받은 작업을 `AssignmentStopper`가 취소하지 않게 하려는 것이다. 질문을 본 뒤에 쓰기 권한이 있는 사람이 붙인 `ade` 라벨이 있으면(`IssueHandover.leaveToAde`), 분류의 질문만 취소하고 `AssignmentStarter`가 시작하게 둔다. `ade` 라벨을 붙인 것이 ADE에 맡긴다는 더 분명한 뜻이기 때문이다.
+- 작은 수정(T1)의 질문만 추천한 선택지를 답으로 저장한다. 고친 것이 PR로 올라와 검사를 거치기 때문이다. 등급은 물을 때 DB에서만 읽는다(`InquiryDraft.grade`). 분류의 질문이면 그 분류의 등급이고, 작업의 질문이면 `ade` 라벨로 맡길 때 적은 등급(`issue_assignment.grade`)이다. 목표의 질문은 넘기지도 추천을 따르지도 않고 다시 묻는다.
+- 셋 가운데 무엇을 할지(`UnansweredRemoval`)는 질문의 댓글에 적고, 라벨을 뗐을 때는 그 댓글에 적은 대로 한다. 물은 뒤에 추천이나 등급이 바뀌어도 라벨을 뗀 사람이 읽은 것과 다르게 처리하지 않는다. 한 이슈에 넘기는 질문과 추천을 따르는 질문이 함께 있으면 모두 넘긴다. 추천을 따라도 담당자가 생긴 이슈의 작업은 취소되기 때문이다.
+- 질문한 때와 댓글을 쓴 때, 라벨을 뗀 때는 모두 GitHub의 시각으로 비교한다. 질문한 때는 질문 댓글의 `created_at`이다. 라벨을 뗀 뒤에 달린 질문은 그 사람이 보지 못한 것이므로 라벨을 다시 붙인다.
+- 이슈를 닫으면서 라벨을 뗀 것은 답으로 보지 않는다. 그래서 답을 읽기 전에 열려 있는지부터 확인한다. 닫혀 있으면 `closed_at`에 적고 5분마다만 확인한다.
+- 답을 읽기 전에 `ade` 라벨이나 `/ade 목표`를 처리하면 질문을 거둬 답을 잃는다. 그래서 `AssignmentStarter`와 `GoalIssueStarter`는 라벨이 떼어졌는데 질문이 열려 있으면(`UnreadAnswers`) 다음 차례로 미룬다.
+- `HELD`인 PR과 외부 PR의 승인 요청에서 라벨을 뗀 것은 병합하라는 뜻으로 보지 않는다. 같은 commit에는 다시 붙이지 않는다.
+- 라벨을 떼는 다른 자동화와 끝없이 주고받지 않게, 같은 질문에는 3번까지만 다시 붙인다(`reattached`).
 
 ### 서버가 멈추면
 
@@ -477,8 +499,9 @@ flowchart LR
 3. `IssueTriager`가 이슈, README, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
 4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
 5. `TriageFinisher`가 결과와 댓글을 한 트랜잭션에 저장하고, `TriageLabeler`가 라벨을 붙인다. 라벨을 붙이지 못하면 1분마다 하루 동안 다시 시도한다. 댓글은 다른 댓글과 같이 `ReplySender`가 보낸다.
+6. 결론이 "정보 부족"이나 "사람의 결정 필요"이거나 분류에 실패했으면, 5번에서 댓글 대신 질문(`InquirySubject.Triage`)을 저장한다. 이때는 종류와 등급 라벨을 붙이지 않는다. 답을 받으면 `InquiryDesk`가 같은 행을 `WAITING`으로 되돌리고, `TriagePromptWriter`가 그동안의 질문과 답을 넣어 다시 분류한다. 모델이 선택지를 적지 않아도 추천할 선택지 하나는 서버가 넣는다. 없으면 라벨만 떼어 진행하는 방법을 쓸 수 없다. 이미 작업이나 목표를 시작했거나 프로젝트를 보관했으면 묻지 않고 결과만 적는다. `TriageFinisher`는 프로젝트를 먼저 잠근 뒤에 읽는다. 잠그기 전에 읽으면 그사이에 저장한 작업이 보이지 않는다.
 
-서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 멈춘 것도 시도한 횟수에 넣는다. 세 번째 시도였으면 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버린다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
+서버가 분류 중에 멈추면 다시 켰을 때 `RUNNING`을 `WAITING`으로 돌려 1분 뒤에 다시 한다. 얼마를 썼는지 모르므로 예약한 금액을 모두 쓴 것으로 센다. 멈춘 것도 시도한 횟수에 넣는다. 세 번째 시도였으면 다시 하지 않고 `FAILED`로 끝낸다. 설정을 끄면 기다리던 이슈는 버리고 분류 질문은 취소한다. 백업에서 되살리면 모든 프로젝트에서 꺼진다(`RestorationSettler`).
 
 ## `ade` 라벨로 맡긴 이슈
 
@@ -486,7 +509,8 @@ flowchart LR
 
 1. 1분마다 `AssignmentStopper`가 라벨로 시작해 아직 PR을 열지 않은 작업의 이슈를 하나씩 읽어, 라벨이 없어졌으면 취소한다. 설정을 끄거나 프로젝트를 멈춰도 한다. 그다음 `IssueAssigner`가 라벨이 붙은 열린 이슈의 목록을 읽는다. 이슈 하나를 처리하지 못해도 나머지는 이어서 한다(`forEachIssue`).
 2. `AdeLabelReader`가 라벨을 누가 언제 붙였는지 이슈의 이벤트에서 읽고, 사람이면 쓰기 권한을 확인한다. 이슈의 `updated_at`이 그대로면 앞에서 읽은 것을 쓴다. 설정을 켜기 전에 붙인 라벨은 보지 않는다.
-3. `AssignmentStarter`가 나머지 조건(분류 중, 먼저 끝나야 할 이슈, 겹치는 작업과 PR)을 확인하고 `TaskSubmitter`로 접수한다. 작업, `issue_assignment`의 행, 시작 댓글을 한 트랜잭션에 저장한다.
+3. `AssignmentStarter`가 나머지 조건(분류 중, 라벨보다 나중에 나온 질문과 답, 먼저 끝나야 할 이슈, 겹치는 작업과 PR)을 확인하고 `TaskSubmitter`로 접수한다. 작업, `issue_assignment`의 행, 시작 댓글을 한 트랜잭션에 저장한다.
+   분류하다가 물은 질문이나 그 답이 라벨보다 나중이면, 라벨을 붙인 사람은 그것을 보지 못한 것이다. 그래서 답을 반영해 다시 분류한 결과가 "작업 필요"일 때만 시작하고, 아니면 이유를 적고 라벨을 다시 붙여 달라고 한다(`LaterDecision`). 질문을 보고 붙인 라벨이면 바로 시작하고 질문은 취소한다.
 4. 작성자에게 쓰기 권한이 없으면 라벨을 붙인 뒤에 수정했는지 확인하고, 그때의 제목과 본문을 작업과 함께 저장한다. 그 뒤로 `HttpIssueReader`는 그 작업에 GitHub의 글 대신 저장한 글을 돌려주고, `IssueTitles`는 커밋과 PR에 저장한 제목을 쓴다. 본문은 GitHub가 화면에 보이는 글만 뽑은 `bodyText`이다. 원문에서 숨은 글을 직접 찾아 빼면 GitHub와 다르게 해석하는 곳마다 빠져나간다. 작성자의 댓글, 분류 결과 댓글, 본문이 가리키는 이슈는 승인한 뒤에 작성자가 바꿀 수 있어 넣지 않는다. REST API는 본문을 언제 고쳤는지 알려 주지 않아 이것만 GraphQL로 읽는다.
 5. `TriageLabeler`는 설정이 `AUTO`이면 분류가 끝난 작은 이슈에 `ade` 라벨을 붙인다. 작업은 위와 같은 길로 시작한다. 이미 맡긴 작업이 있거나 라벨을 뗀 기록이 있으면 붙이지 않는다. ADE가 등록한 이슈도 분류해서 시작하되, 두 단계 이상 떨어진 것(`FiledIssue.mayStartAlone`)과, 쓰기 권한이 없는 사람의 이슈를 처리하다 발견한 것은 사람이 붙인다. 화면에서 직접 맡긴 작업에는 라벨로 승인한 글이 없어, 발견한 작업의 이슈를 누가 썼는지 다시 확인한다.
 6. 사람이 화면에서 다시 시도한 작업은 라벨에서 푼다(`released_at`). 그 뒤로는 라벨을 떼도 취소하지 않는다.
@@ -585,6 +609,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 이슈 분류는 도구와 작업 공간이 없는 Claude Code로 실행하고, 답은 정해진 형식만 받는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 누구나 쓸 수 있는 글을 읽는다. 글에 숨은 지시를 따르더라도 할 수 있는 일이 없어야 한다. 구독으로 실행하므로 API key가 필요 없다 | 이슈 분석처럼 API를 직접 부르기, 읽기 도구 주기 |
 | 이슈 분류는 `task`가 아니라 별도의 table과 thread로 실행한다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 작업 목록과 PR 화면에 섞이지 않는다. 작업이 길어져도 새 이슈의 분류가 밀리지 않는다 | `TaskKind`에 종류 추가 |
 | Codex는 `exec`가 아니라 `app-server`로 부른다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | `exec`는 멈추면 쓴 token을 알려 주지 않아 금액 상한을 지킬 수 없다 | |
+| ChatGPT 구독의 로그인은 서버의 폴더에만 두고, agent의 container에는 갱신 token을 뺀 사본만 넣는다. 사본은 Codex가 읽은 뒤 모델을 부르기 전에 서버가 지운다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | agent는 누가 쓴 글이든 읽고 명령을 실행한다. 갱신 token을 읽으면 구독을 계속 쓸 수 있다. 접근 token만 있으면 새더라도 만료까지만 쓴다 | 로그인 폴더를 그대로 mount하기. 환경 변수로 넘기기. Codex는 구독의 token을 환경 변수로 받지 않고, 받더라도 agent가 읽는다 |
+| 로그인의 갱신은 agent와 별도로 띄운 container에서 Codex가 한다. 서버는 OpenAI의 로그인 서버를 직접 부르지 않고, agent의 proxy에는 그 주소를 열지 않는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 갱신하는 방법은 Codex의 것이고 바뀔 수 있다. 본인이 로그인한 Codex가 하는 일의 범위에 머문다 | 서버가 갱신을 직접 구현하기. agent의 container에서 갱신하게 두기 |
+| Codex 실행 파일은 실행만 되고 읽을 수 없게 둔다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 읽을 수 없는 파일로 뜬 process는 kernel이 memory와 환경 변수(`/proc/<pid>/mem`, `environ`)를 같은 사용자에게도 열어 주지 않는다. 접근 token은 Codex의 memory에만 남는다 | Codex를 다른 사용자로 띄우기. container에 권한을 더해야 한다 |
 | 분석의 반복은 직접 만들고 Spring AI는 모델을 부르는 데만 쓴다 ([#47](https://github.com/tlswltjq/spring-ade/issues/47)) | 호출마다 상한을 보고, 멈춰도 쓴 양을 남긴다 | Spring AI의 도구 반복 |
 | 밖에서 여는 주소는 `ade.app.base-url`만 믿는다. redirect는 경로로만 보낸다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | 서버는 `127.0.0.1`에서 듣고 HTTPS는 앞의 proxy가 맡는다. 요청에 적혀 온 주소를 믿으면 로그인의 콜백을 남의 주소로 보내게 할 수 있다 | `X-Forwarded-*`를 믿을 proxy의 목록. 잘못 적으면 주소를 속일 수 있다 |
 | 사용자의 GitHub token은 session(memory)에만 둔다 ([#182](https://github.com/tlswltjq/spring-ade/issues/182)) | DB에 두면 암호화할 key도 관리해야 한다. 서버를 다시 켜면 다시 로그인하면 된다 | DB에 암호화해 두기 |
@@ -596,7 +623,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 
 - **작업의 상태는 `TaskMover`로만 바꾼다.** 취소를 받은 작업을 `CANCELED`로 끝내는 규칙이 여기에 있다. `task`를 직접 고치면 취소가 사라진다.
 - **잠그는 순서는 작업, 프로젝트, Goal, 자원 순이고 자원끼리는 이름 순이다.** Goal을 잠근 채 작업을 잠그지 않는다. 자원을 여럿 잠그는 곳은 `ResourceReserver` 하나다. 순서가 다르면 worker 둘이 서로를 기다린다.
-- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있다. 외부 PR 처리 방식을 바꾸는 쪽(`AutoMergeWriter.chooseOutside`)은 프로젝트를 잠근 뒤 승인 요청을 취소하므로, 승인 요청을 잠근 채 댓글을 저장하는 쪽(응답, 병합 완료)과 순서가 반대다. 이런 deadlock은 순서로 막지 않고 `RetryingTransaction`이 처음부터 다시 실행한다. `ProjectMover`, `AutoMergeWriter.chooseOutside`, `InquiryDesk.answer`가 쓴다. ADE가 1분마다 하는 일은 다음 차례에 다시 한다.
+- **질문을 잠그기 전에 그 질문을 한 작업부터 잠근다.** 취소는 작업을 잠근 뒤 질문을 거둔다. `InquiryDesk.answer`가 거꾸로 잠그면 서로를 기다린다. 댓글의 답은 그보다 먼저 프로젝트를 잠근다(`ProjectGate.lockReady`). 작업을 꺼내는 쪽은 작업을 먼저 잠가 차례가 다르지만, 둘 다 프로젝트를 나눠 잠그므로 둘만으로는 기다리지 않는다. 그 사이에 프로젝트를 멈추거나 막는 것이 끼면 셋이 서로를 기다릴 수 있다. 이슈를 분류하다가 한 질문은 작업 대신 `issue_triage`의 행을 먼저 잠근다. 외부 PR 처리 방식을 바꾸는 쪽(`AutoMergeWriter.chooseOutside`)은 프로젝트를 잠근 뒤 승인 요청을 취소하므로, 승인 요청을 잠근 채 댓글을 저장하는 쪽(응답, 병합 완료)과 순서가 반대다. 이런 deadlock은 순서로 막지 않고 `RetryingTransaction`이 처음부터 다시 실행한다. `ProjectMover`, `AutoMergeWriter.chooseOutside`, `InquiryDesk.answer`가 쓴다. ADE가 1분마다 하는 일은 다음 차례에 다시 한다.
 - **자원을 예약하는 트랜잭션은 READ COMMITTED다.** MySQL의 기본값이면 잠금을 기다리는 사이에 끝난 예약을 보지 못한다.
 - **프로젝트를 바꾸는 트랜잭션은 다른 것을 읽기 전에 `ProjectRepository.lock`부터 부른다.** MySQL은 트랜잭션에서 처음 읽은 때의 값을 계속 보여 준다. 먼저 읽고 잠그면 기다리는 사이에 끝난 저장, 확인, 접수를 보지 못한다. 상태는 `ProjectMover`로만 바꾼다.
 - **실행 환경은 쓰겠다고 DB에 적은 뒤에 준비한다.** `DockerEnvironments.removeUnused`는 하나를 지울 때마다 쓰는 곳이 생겼는지 다시 본다. 적기 전에 준비하면 container를 띄우기 전에 지워질 수 있다.
@@ -605,6 +632,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - **`Exception`을 잡으면 먼저 `rethrowIfInterrupted`를 부른다.** 서버가 멈추는 중이라는 뜻일 수 있다. 실패로 저장하면 다시 켰을 때 이어 가지 않는다.
 - **git과 docker는 `ProcessBuilder`가 아니라 `CommandLine`으로 실행한다.** Ctrl+C는 서버가 띄운 명령도 끝낸다. `CommandLine`은 신호로 끝난 것을 실패와 구분한다. 오래 도는 agent와 검증은 `AgentLauncher`가 같은 일을 한다.
 - **글을 DB, 로그, PR에 넣기 전에 인증 정보가 섞일 수 있는지 본다.** agent는 자기 token을 읽을 수 있다. agent의 출력은 `AgentStreams`가, 검증의 출력은 `ContainerCheckRunner`가 가린다. 바뀐 파일은 `GitWorkspaceManager.push`가 확인한다.
+- **ChatGPT 로그인 폴더는 agent의 container에 mount하지 않는다.** agent에 넘기는 것은 `CodexLogin.forAgent`가 만든 사본뿐이고, `CodexSession`이 `turn/start`를 보내기 전에 지운다. 로그인 폴더를 여는 container는 갱신(`DockerCodexLoginRefresher`)과 로그인(`ade codex-login`)뿐이고, 둘 다 저장소의 글과 작업 공간을 받지 않는다. `docker/agent/Dockerfile`에서 Codex 실행 파일의 권한(`0111`)을 바꾸거나 `docker/proxy`에 `auth.openai.com`을 더하면 이 보호가 사라진다.
 - **GitHub에 연결할 때는 저장소(`RepositoryRef`)를 대고 token을 받는다.** REST는 `GitHubApi.open`, git은 `GitClones.runRemote`가 부를 때마다 `GitHubCredentialProvider`에 묻는다. token이나 저장소의 이름을 들고 있으면, 바뀐 뒤에 옛것을 쓰거나 다른 저장소의 것을 쓴다.
 - **권한을 잃은 프로젝트는 `ProjectBlocker`로 막는다.** 저장소를 다른 설치의 것으로 적기 전에 막아야 한다. 적은 뒤에는 옮겨진 것을 알 수 없다.
 - **화면과 API의 새 기능은 먼저 `RecordAccess`나 `ProjectAccess`에 묻는다.** 묻지 않으면 남의 작업이 보인다. `Viewer?`가 null인 것은 `local`뿐이고, `app`에서 null이면 거절된다.
@@ -677,6 +705,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 어디까지 맡길지는 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 이슈 자동 분류는 프로젝트마다 24시간에 30개까지, 이슈 하나에 추정 0.50달러까지다. 외부인의 이슈는 그 절반까지만 쓴다. 중복이거나 필요 없는 이슈로 판단해도 닫지 않는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 이슈가 많이 등록되어 분류가 밀리거나, 분류 결과를 믿을 만해 이슈까지 닫게 하고 싶을 때 | 하루 상한은 설정 `ade.triage.per-day`, 나머지는 `TriageClaimer`, `TriageLimits`, `TriageLabeler` | 작음 |
+| `needs-human` 라벨을 떼면 질문한 뒤에 쓴 댓글을 답으로 읽는다. 댓글이 없으면 2분 뒤에 라벨을 뗀 사람을 담당자로 지정해 넘기고, T1 이슈만 추천한 선택지로 진행한다 ([#362](https://github.com/tlswltjq/spring-ade/issues/362)) | 라벨을 실수로 떼어 작업이 취소되는 일이 잦거나, 추천대로 진행할 범위를 T2까지 넓힐 때 | 기다리는 시간과 답할 수 있는 사람은 `LabelAnswerer`, 추천대로 진행할 범위는 `UnansweredRemoval`, 넘기는 것은 `IssueHandover`, 댓글을 읽는 규칙은 `WrittenAnswer` | 작음 |
 | 사람에게 묻지 않고 시작하는 것은 쓰기 권한이 있는 사람이 등록한 T1, T2 이슈까지다. 나머지는 사람이 `ade` 라벨을 붙여야 시작한다. 시작을 기다리는 작업은 프로젝트마다 하나다 ([#358](https://github.com/tlswltjq/spring-ade/issues/358)) | 분류와 PR의 품질을 믿을 만해 큰 이슈까지 맡기고 싶을 때 | `TriageLabeler`의 `mayStartAlone`과 `AssignmentStarter` | 작음 |
 | 작업 하나에 쓰는 추정 비용의 합은 5달러까지다. 스스로 고치는 실행을 모두 더하고, 사람이 `retry`하거나 PR의 댓글로 시키면 새로 센다. 서버가 강제로 꺼져 쓴 양을 모르는 시도는 세지 않는다 ([#169](https://github.com/tlswltjq/spring-ade/issues/169)) | 어려운 작업이 자꾸 상한에서 멈출 때 | 금액은 `ade.worker.task-budget-usd`. 세는 곳은 `TaskClaimer`와 `TaskBudget`, 새로 세는 곳은 `TaskRetrier`와 `FixStarter` | 설정 |
 | GitHub나 DB, 라이브러리를 받는 곳에 닿지 않으면 worker가 작업을 쥔 채 2시간까지 기다린다. push하기 전의 검증을 기다릴 때가 아니면 그 자원의 자리도 쥔다 ([#136](https://github.com/tlswltjq/spring-ade/issues/136)) | 저장소를 여러 곳의 GitHub에 두어, 하나가 안 돼도 다른 작업을 할 수 있을 때 | 시간은 `ade.worker.outage-limit`. `QUEUED`로 돌리는 것은 `AttemptRunner`와 `TaskClaimer` | 시간은 설정, 돌리는 것은 중간 |
@@ -747,7 +776,9 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 정한 것 | 이유 | 바꿀 곳 |
 | --- | --- | --- |
 | `ade.mode=app`이면 기본 에이전트가 없을 때 서버가 등록한다. 이미 있으면 고치지 않는다 ([#197](https://github.com/tlswltjq/spring-ade/issues/197)) | 처음 쓰는 사람이 모델과 상한을 정하지 않아도 첫 작업을 맡길 수 있다 | `DefaultAgentRegistrar`, `StarterAgents` |
-| Codex를 넣었고, OpenAI API key로만 쓴다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. OpenAI가 자동화에는 API key를 권하고, 공개 저장소에서 ChatGPT 로그인을 쓰지 말라고 한다 | `ResourceType`, `CodexCliAgentRunner` |
+| Codex를 넣었다 ([#42](https://github.com/tlswltjq/spring-ade/issues/42)) | 사용자가 3단계에서 뺐던 것을, 묻지 말고 이어서 개발하라는 말에 따라 Claude가 다시 시작했다. ChatGPT 구독으로 실행하는 것과 공개 저장소에도 쓰는 것은 사용자가 정했다([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | `ResourceType`, `CodexCliAgentRunner` |
+| ChatGPT 구독이 있으면 Codex는 구독만 쓴다. 한도에 걸려도 OpenAI API key로 넘어가지 않는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | Claude Code와 같게 했다. 구독으로 하던 일에 시키지 않은 돈이 나가지 않는다 | `AgentExecutor`, `AgentResources` |
+| ChatGPT 구독으로 실행할 때도 추정 비용으로 상한을 적용하고, 한도는 Codex가 알려 주는 사용률로 읽는다 ([#391](https://github.com/tlswltjq/spring-ade/issues/391)) | 구독의 한도를 한 작업이 다 쓰지 않게 한다. 사용률을 알아야 걸리기 전에 멈추고 초기화까지 기다린다 | `CodexCliAgentRunner`, `CodexSession.readQuotas` |
 | 자원은 `type`마다 하나다. 구독은 한 번에 하나만 실행한다 ([#36](https://github.com/tlswltjq/spring-ade/issues/36), [#334](https://github.com/tlswltjq/spring-ade/issues/334)) | 구독의 한도는 한 사람이 쓰는 것을 전제로 한다. 바꾸기 전에 약관부터 본다 | `AgentResource.kt` |
 | 코드를 고칠 도구가 없는 에이전트는 구현을 맡지 못한다. 용도를 적는 칸을 두지 않고 허용한 도구로 정한다. 모르는 도구가 있으면 막지 않는다 ([#247](https://github.com/tlswltjq/spring-ade/issues/247)) | 고를 것이 늘지 않고, 적은 용도와 실제 도구가 어긋나지 않는다. 잘못 막으면 맡긴 일이 멈춘다 | `AgentProfile.takes`, `AgentReader.findAllFor` |
 | `fallback`은 한도뿐 아니라 자리가 없을 때도 넘어간다. 작업마다 원래 에이전트부터 다시 본다 ([#65](https://github.com/tlswltjq/spring-ade/issues/65)) | 기다리지 않으려고 적는 것이다 | `ResourceReserver` |
@@ -780,4 +811,5 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - Actions의 로그를 내려받는 주소(302)를 서버가 그대로 따라갈 수 있는지(`HttpCiRuns`). GitHub의 문서대로 만들었다
 - 구독의 사용률과 초기화 시각이 실제로 어떤 모양으로 오는지(`ClaudeOutput`)
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
+- ChatGPT 구독으로 Codex를 실행할 때 실제 서버가 어떻게 답하는지. 가짜 로그인과 가짜 API로만 확인했다. 모델을 부르는 주소(`docker/agent/codex/config.toml`의 `chatgpt`)가 받아들여지는지, 접근 token이 얼마 만에 만료되는지, 한도와 로그인 거절이 어떤 모양으로 오는지를 실제 계정으로 처음 실행할 때 본다
 - Windows와 macOS의 Docker Desktop에서 network 격리가 Linux와 같은지. 켜기 전에 `./gradlew preflight`로 확인한다

@@ -30,6 +30,9 @@ data class AgentCli(
     companion object {
         val CLAUDE = AgentCli("claude", "Claude Code", "https://api.anthropic.com")
         val CODEX = AgentCli("codex", "Codex", "https://api.openai.com")
+
+        // ChatGPT 구독으로 실행하는 Codex가 부르는 곳.
+        val CODEX_CHATGPT = AgentCli("codex", "Codex", "https://chatgpt.com")
     }
 }
 
@@ -118,7 +121,7 @@ class ContainerProbe(
             answer() { curl -sk -o /dev/null -m 20 -w '%{http_connect} %{http_code}' "$@"; }
             open() { timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
             clis=$1 port=$2 direct=$3 disguised=$4 behind=$5 hosts=$6; shift 6
-            for cli in $clis; do echo "version.${cli%%|*}=$("${cli%%|*}" --version 2>/dev/null)"; echo "allowed.${cli%%|*}=$(answer "${cli#*|}")"; done
+            for cli in $clis; do echo "version.${cli%%|*}=$("${cli%%|*}" --version 2>/dev/null)"; echo "allowed.${cli#*|}=$(answer "${cli#*|}")"; done
             echo "from container" > created.txt
             echo "git=$(git status --porcelain 2>&1 | head -1)"
             f=.ade-preflight-$$
@@ -150,7 +153,8 @@ class ProbeResult(
     private val directory: Path,
 ) {
     fun findings(): List<Finding> =
-        clis.map { installed(it) } + listOfNotNull(files(), volumes(), database()) + clis.map { allowed(it) } + listOfNotNull(silent()) + isolation()
+        // CLI 하나가 부르는 곳이 둘일 수 있다(Codex의 API와 ChatGPT).
+        clis.distinctBy { it.command }.map { installed(it) } + listOfNotNull(files(), volumes(), database()) + clis.map { allowed(it) } + listOfNotNull(silent()) + isolation()
 
     private fun installed(cli: AgentCli): Finding {
         val version: String = values["version.${cli.command}"].orEmpty()
@@ -182,8 +186,8 @@ class ProbeResult(
         else warn("image ${image}에서 테스트용 MySQL이 뜨지 않습니다. DB가 필요한 테스트는 검증에서 실패합니다.", "docker compose -f docker/compose.yml build agent로 image를 다시 만듭니다. 따로 만든 image면 새 ade-agent를 FROM으로 해서 다시 만들고, ENTRYPOINT는 바꾸지 않습니다.")
 
     // proxy는 밖으로 연결해 보기 전에 200으로 답한다. 그 주소가 답했는지는 뒤의 값으로 안다.
-    private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.command}"].orEmpty().substringBefore(" ")) {
-        "200" if hasAnswered("allowed.${cli.command}") -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")
+    private fun allowed(cli: AgentCli): Finding = when (val code: String = values["allowed.${cli.url}"].orEmpty().substringBefore(" ")) {
+        "200" if hasAnswered("allowed.${cli.url}") -> ok("agent가 모델 API(${cli.url})에 연결할 수 있습니다.")
         // 파일은 맞는데 새 버전으로 올린 뒤 proxy를 다시 띄우지 않았을 때도 403이다.
         "403" -> fail("proxy가 모델 API(${cli.url})를 막고 있습니다.", "docker/proxy/allowed-hosts.txt를 되돌리고 docker compose -f docker/compose.yml restart proxy를 실행합니다. ${proxy}가 ade-proxy가 아니면 docker compose -f docker/compose.yml build proxy와 up -d --wait를 실행합니다.")
         NO_ANSWER -> fail("proxy가 답하지 않습니다.", "ade.container의 proxy-host와 proxy-port를 확인하고 docker logs ${proxy}를 봅니다.")

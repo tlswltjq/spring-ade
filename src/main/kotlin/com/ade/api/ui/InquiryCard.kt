@@ -23,6 +23,8 @@ class InquiryCard(
     val taskHref: String?,
     // 물은 Goal의 화면. Goal이 물은 것이 아니면 없다.
     val goalHref: String?,
+    // 이슈를 분류한 프로젝트의 이슈 자동 처리 화면. 분류하다가 물은 것이 아니면 없다.
+    val triageHref: String?,
     val question: String,
     // 에이전트가 Markdown으로 쓴 것이거나, 그 글을 옮긴 것이다. 답하기 전에 다 보게 접지 않는다.
     val background: RenderedText?,
@@ -63,6 +65,7 @@ class InquiryCard(
                 // 답하는 칸이 작업 상세에 있었으면 그 주소에 돌아갈 목록도 있다.
                 taskHref = (subject as? InquirySubject.OfTask)?.let { "/ui/tasks/${it.taskId.value}" }?.let { if (back.substringBefore('?') == it) back else it },
                 goalHref = (subject as? InquirySubject.Goal)?.let { goal -> repository.projectId?.let { GoalLink.href(it, GoalId(goal.id)) } },
+                triageHref = repository.projectId?.takeIf { subject is InquirySubject.Triage }?.let { "/ui/projects/${it.value}/triage" },
                 question = content.question,
                 background = content.background?.let { RenderedText.of(it) },
                 options = content.options.mapIndexed { index, option ->

@@ -10,6 +10,7 @@
     <a id="inbox" th:if="${inquiry.back == '/ui/inbox'}" href="/ui/inbox">할 일로 돌아가기</a>
     <a id="task" th:if="${inquiry.taskHref != null}" th:href="${inquiry.taskHref}">작업 보기</a>
     <a id="goal" th:if="${inquiry.goalHref != null}" th:href="${inquiry.goalHref}">목표 보기</a>
+    <a id="triage" th:if="${inquiry.triageHref != null}" th:href="${inquiry.triageHref}">이슈 자동 처리 보기</a>
   </div>
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
   <th:block th:replace="~{ui/inquiry :: card(${inquiry})}"></th:block>

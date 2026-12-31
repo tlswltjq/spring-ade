@@ -61,7 +61,7 @@ class InquiryResponse(
     val id: Long,
     // 예: Q12. 댓글로 답할 때 적는다.
     val label: String,
-    // 무엇이 물었는지. TASK면 작업의 id, GOAL이면 지시의 id다.
+    // 무엇이 물었는지. TASK면 작업의 id, GOAL이면 지시의 id, TRIAGE면 이슈 분류의 id다.
     val subjectKind: String,
     val subjectId: String,
     val repo: String,

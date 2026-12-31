@@ -14,6 +14,8 @@ import com.ade.TestProjects
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
+import com.ade.domain.AgentUsage
+import com.ade.domain.ModelUsage
 import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.IssueAuthor
@@ -32,6 +34,7 @@ import com.ade.domain.Viewer
 import com.ade.storage.ProjectRepository
 import com.ade.storage.ProjectWorkRepository
 import com.ade.testAgent
+import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -125,6 +128,25 @@ class OutsidePullRequestTest(
         }
         ciRuns.status = { CiStatus.PASSED }
         answer("무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE")
+    }
+
+    @Test
+    fun reviewsLargePullRequestInParts() {
+        turnOn()
+        open(12)
+        pullRequests.files = { listOf("A", "B").map { ChangedFile("$it.kt", null, false, 1, "+$it".repeat(30_000)) } }
+        val usage = AgentUsage(listOf(ModelUsage("model", 1, 2, 0, 0, BigDecimal("0.01"))), true)
+        agentRunner.behavior = { job ->
+            prompts += job.prompt
+            AgentResult(AgentOutcome.SUCCEEDED, "검토 ${prompts.size}\nGRADE: T2\nVERDICT: MERGE", usage = usage)
+        }
+        val task = review()
+        assertEquals(3, prompts.size)
+        assertTrue("+A+A" in prompts[0] && "+B+B" !in prompts[0])
+        assertTrue("+A+A" !in prompts[1] && "+B+B" in prompts[1])
+        assertTrue("검토 1" in prompts[2] && "검토 2" in prompts[2] && "+A+A" !in prompts[2])
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(listOf("3"), rows("select input_tokens from task_attempt_usage"))
     }
 
     @Test

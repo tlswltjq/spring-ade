@@ -169,7 +169,8 @@ class IssueRequestSubmitter(
 
     // 맡았으면 그 트랜잭션에서 댓글을 처리한 것과 답도 적는다. 맡지 못했으면 따로 적는다.
     private fun submitRequest(repository: TargetRepository, comment: PostedComment, inquiries: List<Inquiry>) {
-        val open: List<Inquiry> = inquiries.filter { it.isOpen }
+        // 이슈를 분류하다가 물은 것은 새로 맡기면 답하지 않아도 된다(TaskSubmitter).
+        val open: List<Inquiry> = inquiries.filter { it.isOpen && it.subject !is InquirySubject.Triage }
         // 순서나 "별도 작업"을 적었으면 작업을 맡기려던 것이다. 맡지 않는 까닭을 알린다.
         val goal: Goal? = if (comment.remark.priorNumbers.isEmpty() && !comment.remark.requestsSeparately) goalCommander.ifAvailable?.find(repository.ref, comment.issueNumber) else null
         // 목표에는 읽지 못한 순서도 지시의 글로 전해진다.
