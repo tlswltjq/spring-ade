@@ -27,6 +27,8 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 // 작업의 화면. HTML은 templates/ui에 있다.
 @Controller
 class TaskPageController(
+    private val readPolicy: com.ade.application.ReadReviewPolicy,
+    private val decidePolicy: com.ade.application.DecideReviewPolicy,
     private val getTaskBoard: GetTaskBoard,
     private val getTask: GetTask,
     private val cancelTask: CancelTask,
@@ -70,10 +72,15 @@ class TaskPageController(
         if (back == null && error == null) ReturnLink.before(referer, host, id)?.let { return "redirect:${it.detailOf(id)}" }
         model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id), viewer), gitHubSite, Times(clock), ReturnLink.of(back), layoutInfo.hasLogin))
         model.addAttribute("error", ErrorCode.entries.find { it.code == error }?.detail)
+        model.addAttribute("gate", readPolicy.execute(TaskId(id), viewer))
         return "ui/task"
     }
 
     // back은 버튼이 있던 화면이다. 없으면 그 작업의 화면이다.
+    @PostMapping("/ui/tasks/{id}/policy")
+    fun decide(@PathVariable id: String, @RequestParam token: String, @RequestParam approve: Boolean, @RequestParam reason: String, viewer: Viewer?, redirect: RedirectAttributes): String =
+        change(null, redirect) { decidePolicy.execute(TaskId(id), viewer, token, approve, reason) }
+
     @PostMapping("/ui/tasks/{id}/cancel")
     fun cancel(@PathVariable id: String, @RequestParam(required = false) back: String?, viewer: Viewer?, redirect: RedirectAttributes): String =
         change(back, redirect) { cancelTask.execute(TaskId(id), viewer) }

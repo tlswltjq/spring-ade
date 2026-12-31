@@ -152,6 +152,14 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 - **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다. 스스로 병합하는 프로젝트면 앞의 PR이 병합되기를 기다렸다가, [병합할 차례](#스스로-병합할-때)를 잡고 푼다. 푸는 사이에 다른 Goal의 PR이 병합되면 또 충돌하기 때문이다.
 - **자동 병합.** 목표를 시작해도 자동 병합의 설정은 바꾸지 않는다. 목표의 PR도 다른 PR과 같은 기준으로 병합하거나 사람에게 넘긴다. 규칙의 `goal_only`는 목표의 PR만 병합하도록 사람이 고르는 것이다. 나머지 PR은 판정만 한다(`AutoMergePolicy.modeOf`). 지시를 적는 화면은 어디까지 스스로 병합할지를 미리 말한다(`GoalReader.readBoard`).
 
+### 필수 리뷰와 병합 권한
+
+프로젝트별 `review-gates`가 있으면 PullRequestTracker가 내부·외부 PR을 GateCoordinator에 전달한다. 관찰 모드는 기존 경로를 계속 실행한다. 강제 모드는 같은 프로젝트의 기존 병합 경로도 MergeSender에서 차단한다. GitHub의 BLOCKED 상태는 자신의 검사를 기다리고 있을 수 있어 리뷰를 시작할 때 사용하지 않는다. 지정 워크플로의 PR 번호, 커밋, 실행 시도와 작업 결과를 따로 읽는다.
+
+`review_gate`에는 작업별로 판정이 바뀔 때마다 새 행을 추가한다. 저장소와 PR 번호, head와 base, 설정과 규칙 버전이 달라지거나 닫았다 다시 열면 직전까지의 리뷰를 제외한다. 검사 게시 전에 저장한 토큰을 GitHub external_id에 포함해 부분 실패 뒤 같은 요청을 식별한다. 작업 화면의 결정도 새 행으로 기록하고 이전 토큰의 요청을 거절한다.
+
+병합 직전에는 AutoMergeLock 안에서 판정과 GitHub의 두 검사 결과를 다시 확인한다. 작업과 정책을 잠가 버전을 확인한 다음 예상 head를 지정해 병합한다. GitHub의 승인 조회와 병합 API 호출은 원자적이지 않아 그 사이의 철회까지 보장할 수 없다. 직접 병합 통제는 저장소 규칙이 맡는다.
+
 ### 스스로 병합할 때
 
 `AutoMerger`가 PR 하나를 한 번에 한 걸음씩 옮긴다. `PullRequestTracker`가 PR을 볼 때마다 부른다. 고칠 것이 있으면 고치는 것이 먼저다. 규칙은 프로젝트마다 `project_auto_merge`에, PR마다의 진행은 `auto_merge`에 있다.

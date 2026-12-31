@@ -11,6 +11,7 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.domain.*
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -54,9 +55,10 @@ import org.springframework.jdbc.core.simple.JdbcClient
 
 // ADE의 작업이 열지 않은 PR을 알아채 판정하고 댓글로 다는 일. agent와 GitHub는 가짜다.
 @Tag("db")
-@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
-@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
+@Import(OutsidePullRequestTest.Checks::class, MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
+@SpringBootTest(properties = ["ade.app.id=42", "ade.review-gates[0].project=prj_12345678901234567890123456789012", "ade.review-gates[0].mode=ENFORCE", "ade.review-gates[0].approver-id=7", "ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
 class OutsidePullRequestTest(
+    @param:Autowired private val checks: Checks,
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val chooseReviewMode: ChooseReviewMode,
@@ -81,6 +83,48 @@ class OutsidePullRequestTest(
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
+    @org.springframework.context.annotation.Primary
+    class Checks : GateChecks {
+        var valid = false
+        var published: GateEntry? = null
+        override fun ci(repo: RepositoryRef, context: GateContext) = GateCi("1/1", true, true)
+        override fun shared(repo: RepositoryRef, context: GateContext) = false
+        override fun protectedByRules(repo: RepositoryRef, context: GateContext) = valid
+        override fun publish(repo: RepositoryRef, entry: GateEntry) { published = entry }
+        override fun confirmed(repo: RepositoryRef, entry: GateEntry) = published?.id == entry.id
+    }
+
+    @Test
+    @DisplayName("필수 검사로 막혀도 리뷰하고 규칙이 없거나 새 커밋이 오면 병합하지 않는다")
+    fun enforcesReview() {
+        val project = testProjects.create(viewer, id = ProjectId("prj_12345678901234567890123456789012"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(mode = ReviewMode.MERGE, reviewer = REVIEWER))
+        pullRequests.changes = { listOf(ChangedFile("docs/guide.md", null, false, 1, "+text")) }
+        answer("문서입니다.\nGRADE: T1\nVERDICT: MERGE")
+        open(12)
+        blocked = true
+        val task = review()
+        track()
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(GateStatus.ACTION_REQUIRED, checks.published?.record?.result?.policy)
+        assertTrue(pullRequests.merged.isEmpty())
+        checks.valid = true
+        track()
+        assertTrue(checkNotNull(checks.published).record.result.allowed)
+        assertTrue(pullRequests.merged.isEmpty())
+        push(12, 2)
+        blocked = false
+        track()
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        assertTrue(pullRequests.merged.isEmpty())
+        runNextTask.execute()
+        track()
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    private var blocked = false
+
+
     private val viewer: Viewer = testProjects.viewer()
 
     // GitHub에 있는 PR의 지금 모습.
@@ -121,8 +165,8 @@ class OutsidePullRequestTest(
         pullRequests.read = { number ->
             with(pulls.getValue(number)) {
                 PullRequestSnapshot(
-                    state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted, isDraft, baseBranch, Mergeability.READY,
-                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author, isByBot,
+                    state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted, isDraft, baseBranch, if (blocked) Mergeability.BLOCKED else Mergeability.READY,
+                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author, isByBot, baseSha = FakePullRequests.BASE,
                 )
             }
         }

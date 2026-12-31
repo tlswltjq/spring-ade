@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class PullRequestTracker(
+    private val gate: GateCoordinator,
     private val pullRequestRepository: PullRequestRepository,
     private val autoMergeRepository: AutoMergeRepository,
     private val baseCiRepository: BaseCiRepository,
@@ -83,6 +84,7 @@ class PullRequestTracker(
         // 충돌한 PR에는 GitHub Actions가 돌지 않는다. 풀면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (conflictFixStarter.start(task, now, conflicted)) return
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
+        if (gate.advance(task, now)) return
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
         // PR을 읽기 전에 하던 일이 있었으면 그사이 끝났어도 다음에 본다. 이미 푼 충돌을 보고 사람에게 넘기게 된다.
         if (task.status in AutoMerger.RESTING && status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
@@ -100,6 +102,7 @@ class PullRequestTracker(
         // 맡지 않기로 했으면 PR이 끝났는지만 본다. 위에서 이미 보았다.
         if (!outsidePullRequestReviewer.isOn(task)) return
         val status: CiStatus? = readCi(task, now.headCommit, ciStatus)
+        if (gate.advance(task, now)) return
         if (status == ciStatus && now.headCommit == known.headCommit) outsidePullRequestReviewer.advance(task.id, now)
     }
 
@@ -112,6 +115,7 @@ class PullRequestTracker(
     // GitHub에서 읽은 지금의 PR과, 충돌하는지.
     private fun refresh(known: PullRequest, task: Task): Pair<PullRequestSnapshot, Boolean> {
         val now: PullRequestSnapshot = pullRequests.read(task.repository, known.number)
+        if (now.state != PullRequestState.OPEN) gate.close(task, now)
         // 기준 branch가 바뀔 때마다 GitHub가 다시 계산한다. 그사이에는 앞에서 읽은 것을 그대로 둔다.
         val conflicted: Boolean = now.conflicted ?: (known.conflicted && now.headCommit == known.headCommit)
         val followed: Task = if (task.kind == TaskKind.REVIEW) outsidePullRequestReviewer.followBase(task, now) else task

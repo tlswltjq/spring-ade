@@ -44,8 +44,7 @@ class TestProjects(
     }
 
     // viewer의 설치에 저장소를 더하고 프로젝트로 등록한다. READY나 PAUSED면 활성화한 설정도 하나 있다.
-    fun create(viewer: Viewer, state: ProjectState = ProjectState.READY, name: String = "octo/repo-${NEXT.incrementAndGet()}"): Project {
-        val id = ProjectId("prj_" + UUID.randomUUID().toString().replace("-", ""))
+    fun create(viewer: Viewer, state: ProjectState = ProjectState.READY, name: String = "octo/repo-${NEXT.incrementAndGet()}", id: ProjectId = ProjectId("prj_" + UUID.randomUUID().toString().replace("-", ""))): Project {
         // 설치의 id는 viewer를 만들 때 GitHub 사용자의 id와 같게 두었다.
         val repository = GitHubRepository(NEXT.incrementAndGet(), viewer.gitHubUserId, name, "main", isPrivate = true)
         installationRepository.save(repository, Instant.EPOCH)

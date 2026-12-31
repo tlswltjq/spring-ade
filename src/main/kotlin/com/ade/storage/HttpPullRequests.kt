@@ -88,6 +88,8 @@ class HttpPullRequests(
             body = found.body.orEmpty(),
             author = found.user?.login,
             isByBot = found.user?.type == "Bot",
+            baseSha = found.base?.sha,
+            authorId = found.user?.id,
         )
     }
 
@@ -210,11 +212,11 @@ class HttpPullRequests(
         @param:JsonProperty("created_at") val createdAt: Instant,
     )
 
-    private class BranchJson(val ref: String, val repo: RepositoryJson?)
+    private class BranchJson(val ref: String, val repo: RepositoryJson?, val sha: String? = null)
 
     private class RepositoryJson(val id: Long)
 
-    private class UserJson(val login: String, val type: String?)
+    private class UserJson(val login: String, val type: String?, val id: Long? = null)
 
     private class FileJson(
         val filename: String,

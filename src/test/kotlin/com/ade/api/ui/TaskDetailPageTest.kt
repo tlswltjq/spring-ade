@@ -1,5 +1,10 @@
 package com.ade.api.ui
 
+import com.ade.domain.*
+import com.ade.AdeProperties
+import com.ade.storage.*
+import java.time.Instant
+import java.time.Clock
 import com.ade.MySqlTestConfiguration
 import com.ade.application.RegisterAgent
 import com.ade.testAgent
@@ -25,11 +30,43 @@ import org.springframework.web.util.HtmlUtils
 @Import(MySqlTestConfiguration::class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TaskDetailPageTest(
+    @param:Autowired private val gates: ReviewGateRepository,
+    @param:Autowired private val pulls: PullRequestRepository,
+    @param:Autowired private val policies: AutoMergeRepository,
     @param:LocalServerPort private val port: Int,
     @param:Autowired private val jdbcClient: JdbcClient,
     @param:Autowired private val registerAgent: RegisterAgent,
 ) {
     private val client = PageClient(port)
+    @Test
+    @DisplayName("정책 승인은 현재 판정에서만 가능하고 철회하면 이전 화면에서 다시 승인할 수 없다")
+    fun recordsGateDecisions() {
+        insert("tsk_1", 1, "PR_OPENED")
+        jdbcClient.sql("insert into pull_request(task_id, pr_number, state, head_commit, ci_status, person_commits, opened_at) values ('tsk_1', 7, 'OPEN', 'abc', 'PASSED', 0, utc_timestamp(6))").update()
+        val id = TaskId("tsk_1")
+        val settings = ReviewGate("p", GateMode.ENFORCE, approverId = 7, allowOwnerApproval = true)
+        val context = GateContext(1, 7, "abc", "main", "base", 0, settings, 42)
+        val record = GateRecord(context, Instant.EPOCH, 0, ReviewDecision(GateStatus.SUCCESS, GateStatus.ACTION_REQUIRED, "승인 대기", true), owner = 7)
+        val entry = gates.append(id, record, Instant.EPOCH)
+        val owner = Viewer(UserId("u"), WorkspaceId("w"), 7, "owner")
+        val properties = AdeProperties(mode = AdeMode.APP, reviewGates = listOf(settings), app = AdeProperties.App(id = 42, operatorId = 7))
+        val desk = GateDesk(gates, properties, pulls, policies, AutoMergeLock(), Clock.systemUTC())
+        gates.mark(entry.id, "게시 실패")
+        assertFalse(checkNotNull(desk.read(id, owner)).mayDecide)
+        assertTrue(client.get("/ui/tasks/tsk_1").response.body().contains("게시 실패"))
+        gates.mark(entry.id, null)
+        assertFalse(checkNotNull(desk.read(id, null)).mayDecide)
+        assertTrue(checkNotNull(desk.read(id, owner)).mayDecide)
+        desk.decide(id, owner, entry.id, true, "검토함")
+        val approved = checkNotNull(gates.latest(id))
+        assertEquals("검토함", approved.record.decision?.reason)
+        desk.decide(id, owner, approved.id, false, "재검토")
+        assertEquals(false, gates.latest(id)?.record?.decision?.approved)
+        org.junit.jupiter.api.Assertions.assertThrows(ProjectChangedException::class.java) {
+            desk.decide(id, owner, entry.id, true, "이전 화면")
+        }
+    }
+
 
     @BeforeEach
     @AfterEach
