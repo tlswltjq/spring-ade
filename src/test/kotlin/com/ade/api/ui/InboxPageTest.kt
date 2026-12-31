@@ -110,12 +110,12 @@ class InboxPageTest(
     }
 
     @Test
-    @DisplayName("자동 병합을 켠 프로젝트의 PR은 사람에게 넘긴 것만 이유와 함께 보여 준다. 멈춘 자동 병합은 켜거나 꺼 두기로 할 때까지 남는다")
+    @DisplayName("PR을 리뷰하는 프로젝트의 PR은 사람에게 넘긴 것만 이유와 함께 보여 준다. 멈춘 자동 병합은 다시 맡기거나 그대로 두기로 할 때까지 남는다")
     fun showsPullRequestsHandedOver() {
         val waiting: String = insert(1, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
         val held: String = insert(2, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
         insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
         listOf(waiting to "WAITING", held to "HELD").forEach { (task, status) ->
             jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), '변경된 파일이 `10개`를 초과합니다.', 1, now(6))").params(task, status).update()
         }
@@ -124,16 +124,19 @@ class InboxPageTest(
         assertTrue("직접 확인해 주세요: 변경된 파일이 10개를 초과합니다." in page.line("#2 "), page.line("#2 "))
         assertEquals("https://github.com/${project.repository.name}/pull/1002", page.href("$held-pr"))
 
-        // 서버가 끄면 모든 PR을 사람이 본다.
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
+        // 서버가 병합을 멈춰도 판정은 이어 간다. 아직 판정하지 않은 PR은 사람의 차례가 아니다.
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val halted: Page = client.get("/ui/inbox")
-        assertEquals(4, rows(halted).size)
-        assertFalse("직접 확인해 주세요" in halted.text)
+        assertEquals(2, rows(halted).size)
         assertTrue("PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다." in halted.text)
         val rules: String = halted.href("${project.id.value}-auto_merge_halted-auto-merge")
-        assertEquals(rules, click(client.get(rules), "keep-off"))
-        assertEquals(3, rows(client.get("/ui/inbox")).size)
+        assertEquals(rules, click(client.get(rules), "keep-halted"))
+        assertEquals(1, rows(client.get("/ui/inbox")).size)
         assertFalse("자동 병합을 멈췄습니다." in client.get(rules).text)
+
+        // 리뷰하지 않으면 모든 PR을 사람이 본다.
+        jdbcClient.sql("update project_auto_merge set mode = 'OFF'").update()
+        assertEquals(3, rows(client.get("/ui/inbox")).size)
     }
 
     @Test
@@ -149,7 +152,7 @@ class InboxPageTest(
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다. 병합하면 이유가 없다.
         val merged: String = insert(8, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED", minutesAgo = 90)
         jdbcClient.sql("update pull_request set opened_at = utc_timestamp(6) - interval 2 hour where task_id in (:ids)").param("ids", listOf(unread, stale, fixed, checking, merged)).update()
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6))").param(project.id.value).update()
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'ACTIVE', 'c', now(6), ?, 1, now(6))").params(base, AutoMergeState.BASE_FAILED).update()
         listOf(Triple(stale, "WAITING", 70), Triple(fixed, "ACTIVE", 70), Triple(checking, "WAITING", 1), Triple(merged, "MERGED", 90)).forEach { (task, status, ago) ->
             jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, ?, 'c', now(6), ?, 1, utc_timestamp(6) - interval ? minute)")
@@ -191,7 +194,7 @@ class InboxPageTest(
         assertEquals(listOf("#2", "#3"), shown())
 
         // 서버가 병합했고, 그래서 자동 병합을 멈췄다.
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at, halted_reason) values (?, false, 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6), '실패했습니다.')").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at, halted_reason) values (?, 'REVIEW', 'merge-reviewer', 'SQUASH', 10, 300, '', 1, now(6), '실패했습니다.')").param(project.id.value).update()
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, merge_commit, after_status, updated_at) values (?, 'MERGED', 'c', now(6), 1, 'm', 'FAILED', now(6))").param(first).update()
         assertEquals(listOf("#3"), shown())
         assertEquals(listOf("멈춘 일 1", "PR 1"), groups(client.get("/ui/inbox")))
@@ -235,7 +238,7 @@ class InboxPageTest(
     }
 
     @Test
-    @DisplayName("Goal의 작업은 멈춰도 Goal이 다시 하거나 묻으므로 넣지 않는다. Goal이 끝났는데 PR이 열려 있으면 넣는다. Goal의 PR만 스스로 병합하면 다른 PR은 사람이 본다")
+    @DisplayName("Goal의 작업은 멈춰도 Goal이 다시 하거나 묻으므로 넣지 않는다. Goal이 끝났는데 PR이 열려 있으면 넣는다. Goal의 PR만 스스로 병합하면 다른 PR은 리뷰한 뒤에 사람이 본다")
     fun leavesGoalTasksToGoal() {
         jdbcClient.sql(
             "insert into goal (id, project_id, instruction, base_branch, status, round, round_limit, issue_limit, budget_usd, created_by, created_at, updated_at) " +
@@ -245,10 +248,12 @@ class InboxPageTest(
         val opened: String = insert(3, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
         jdbcClient.sql("update task set goal_id = 'gol_inbox' where id in (:ids)").param("ids", failed + opened).update()
         jdbcClient.sql(
-            "insert into project_auto_merge (project_id, enabled, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+            "insert into project_auto_merge (project_id, mode, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
         ).param(project.id.value).update()
-        insert(4, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        val other: String = insert(4, "PR_OPENED", pullRequest = "OPEN", ci = "PASSED")
+        assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
 
+        jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'HELD', 'c', now(6), '병합은 직접 진행해야 합니다.', 1, now(6))").param(other).update()
         val active: Page = client.get("/ui/inbox")
         assertEquals(listOf("PR 1"), groups(active), active.text)
         assertTrue(rows(active).single().startsWith("#4 "), active.text)
@@ -260,11 +265,11 @@ class InboxPageTest(
     }
 
     @Test
-    @DisplayName("끈 채로 두기는 그 화면에서 본 이유만 지운다. 멈춘 뒤 규칙을 저장해도 멈춘 때는 그대로다")
+    @DisplayName("이대로 두기는 그 화면에서 본 이유만 지운다. 멈춘 뒤 규칙을 저장해도 멈춘 때는 그대로다")
     fun keepsNewerHaltReason() {
         fun halt(version: Int, reason: String, minutesAgo: Int) {
             jdbcClient.sql(
-                "insert into project_auto_merge (project_id, enabled, halted_reason, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (:id, false, :reason, 'SQUASH', 10, 300, '', :version, utc_timestamp(6)) " +
+                "insert into project_auto_merge (project_id, mode, reviewer, halted_reason, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (:id, 'REVIEW', 'merge-reviewer', :reason, 'SQUASH', 10, 300, '', :version, utc_timestamp(6)) " +
                     "on duplicate key update halted_reason = :reason, version = :version",
             ).param("id", project.id.value).param("reason", reason).param("version", version).update()
             jdbcClient.sql("insert into project_audit (action, detail, created_at, project_id) values ('AUTO_MERGE_HALTED', :reason, utc_timestamp(6) - interval :ago minute, :id)")
@@ -278,9 +283,9 @@ class InboxPageTest(
         val rules = "/ui/projects/${project.id.value}/auto-merge"
         val old: Page = client.get(rules)
         halt(3, "PR 9 때문에 멈췄습니다.", minutesAgo = 0)
-        assertEquals(rules, click(old, "keep-off"))
+        assertEquals(rules, click(old, "keep-halted"))
         assertTrue("PR 9 때문에 멈췄습니다." in client.get("/ui/inbox").text)
-        assertEquals(rules, click(client.get(rules), "keep-off"))
+        assertEquals(rules, click(client.get(rules), "keep-halted"))
         assertTrue("할 일이 없습니다" in client.get("/ui/inbox").text)
     }
 

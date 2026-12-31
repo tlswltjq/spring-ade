@@ -65,7 +65,7 @@ class IssueFlowPage(
         private fun describe(mode: IssueFlowMode): String = when (mode) {
             IssueFlowMode.OFF -> "새 이슈를 확인하지 않습니다. 작업할 이슈는 직접 맡깁니다."
             IssueFlowMode.TRIAGE -> "AI가 새 이슈의 종류, 등급, 결론을 정하고 GitHub 이슈에 라벨과 이유를 남깁니다. 작업은 이슈에 'ade' 라벨을 붙이면 시작합니다."
-            IssueFlowMode.AUTO -> "새 이슈를 분류한 뒤, 저장소에 쓰기 권한이 있는 사람이 등록한 작은 이슈(T1, T2)는 ADE가 바로 작업을 시작합니다. ADE 화면에서 등록한 작은 이슈와, 그런 이슈를 작업하다가 ADE가 발견해 등록한 작은 이슈도 바로 시작합니다. 나머지 이슈는 'ade' 라벨을 붙이면 시작합니다. 켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요."
+            IssueFlowMode.AUTO -> "새 이슈를 분류한 뒤, 저장소에 쓰기 권한이 있는 사람이 등록한 작은 이슈(T1, T2)는 ADE가 바로 작업을 시작합니다. ADE 화면에서 등록한 작은 이슈와, 그런 이슈를 작업하다가 ADE가 발견해 등록한 작은 이슈도 바로 시작합니다. 저장소에 INTENT.md가 있으면 완료 조건이 없는 T2 이슈는 바로 시작하지 않고, 완료 조건의 초안을 보여 드린 뒤 승인받아 시작합니다. 나머지 이슈는 'ade' 라벨을 붙이면 시작합니다. 켠 뒤에 분류한 이슈부터 적용되므로, 이미 분류한 이슈에도 라벨을 직접 붙여 주세요."
         }
 
         private fun obstacleOf(project: Project, obstacle: IssueFlowObstacle?): IssueFlowNotice? = when {
@@ -118,6 +118,8 @@ class TriageRow(
     val task: String?,
     // 마지막에 붙인 `ade` 라벨로 작업을 시작하지 않은 이유.
     val refusal: String?,
+    // 답을 기다리는 질문의 화면. 없으면 null이다.
+    val question: String?,
     // 추정 비용. 아직 모르면 없다.
     val cost: String?,
     val at: Moment,
@@ -131,7 +133,7 @@ class TriageRow(
             return TriageRow(
                 issue.number, linkTo(issue.number).href, issue.title, triage?.let { Badge(it.status.label, it.status.tone) } ?: Badge("분류 안 함", "plain"), triage?.let { noteOf(it, times) },
                 result?.kind?.name(), result?.grade?.name, result?.decision?.label, result?.decision?.needsPerson ?: false, result?.duplicateOf?.let { linkTo(it) },
-                issue.task?.let { "/ui/tasks/${it.value}" }, issue.assignment?.refusal,
+                issue.task?.let { "/ui/tasks/${it.value}" }, issue.assignment?.refusal, issue.question?.let { "/ui/inquiries/${it.value}" },
                 triage?.estimatedCostUsd?.let { usd(it) }, times.moment(checkNotNull(triage?.let { it.finishedAt ?: it.startedAt ?: it.createdAt } ?: issue.assignment?.createdAt)),
             )
         }

@@ -114,7 +114,7 @@ class ProjectPageTest(
         assertTrue("프로젝트" to true in page.menu, page.menu.toString())
         assertEquals("/ui/inbox", page.href("${ready.id.value}-todo"))
         assertTrue("할 일 1건 · 실패 1" in page.lines && "ADE 진행 중 1건" in page.lines && "대기 중 1건" in page.lines, page.text)
-        assertTrue("마지막 활동 방금 자동 병합 꺼짐" in page.lines, page.text)
+        assertTrue("마지막 활동 방금 PR을 리뷰하지 않음" in page.lines, page.text)
         // 할 일이 없으면 link도 없다. 보관한 것은 접어 둔다.
         assertFalse("${archived.id.value}-todo" in page.html)
         assertTrue("보관됨 1" in page.lines && "<details id=\"archived\"" in page.html, page.text)
@@ -1017,7 +1017,7 @@ class ProjectPageTest(
         val gets: List<String> = listOf("", "/issues", "/issues/1", "/tasks", "/pulls", "/triage", "/auto-merge", "/settings", "/settings?suggest=true")
         val posts: Map<String, String> = mapOf(
             "/pause" to "version=0", "/resume" to "version=0", "/archive" to "version=0", "/restore" to "", "/recheck" to "", "/settings" to "version=0&baseBranch=main", "/verifications" to "revisionId=x",
-            "/auto-merge" to "version=0&enabled=false&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/on" to "version=0", "/auto-merge/paths" to "version=0", "/auto-merge/off" to "", "/auto-merge/outside" to "outside=REVIEW", "/triage" to "mode=TRIAGE",
+            "/auto-merge" to "version=0&reviewer=&method=MERGE&maxFiles=1&maxLines=1&protectedPaths=", "/auto-merge/mode" to "mode=REVIEW", "/auto-merge/paths" to "version=0", "/triage" to "mode=TRIAGE",
             "/verifications/ver_1/cancel" to "", "/activate" to "revisionId=x&version=0", "/issues/1/tasks" to "key=k&agent=kotlin-backend", "/issues/1/analyses" to "key=k&agent=analyst",
         )
         fun answers(id: String): List<String> = gets.map { client.get("/ui/projects/$id$it") }.plus(posts.map { (path, body) -> post("/ui/projects/$id$path", body) }).map {
@@ -1075,23 +1075,26 @@ class ProjectPageTest(
     }
 
     @Test
-    @DisplayName("자동 병합은 꺼져 있고, 고를 것 없이 켜고 바로 끈다. 규칙은 따로 고치고, 거절되면 적은 값을 두고 이유를 보여 준다")
-    fun turnsAutoMergeOnAndOff() {
+    @DisplayName("PR을 어디까지 맡을지 하나로 고른다. 처음에는 리뷰하지 않는다. 규칙은 따로 고치고, 거절되면 적은 값을 두고 이유를 보여 준다")
+    fun choosesReviewMode() {
         val project: Project = projects.create(viewer)
         val url = "/ui/projects/${project.id.value}/auto-merge"
         fake.taskAgents = emptyList()
         val empty: Page = client.get(url)
-        assertTrue("꺼져 있습니다." in empty.text && "정해야 켤 수 있습니다." in empty.text, empty.text)
-        assertFalse("id=\"off\"" in empty.html || "id=\"on\"" in empty.html)
+        assertTrue("PR을 리뷰하지 않습니다. 모든 PR을 직접 검토하고 병합합니다." in empty.text && "정해야 PR을 리뷰할 수 있습니다." in empty.text, empty.text)
         registerAgent.execute(testAgent())
         fake.taskAgents = listOf("kotlin-backend", "other")
 
         val page: Page = client.get(url)
-        assertEquals(url, click(page, "on").location())
+        assertEquals(listOf("OFF", "REVIEW", "MERGE") to "OFF", PageForm(page, "mode-save").let { it.choices("mode") to it.fields["mode"] })
+        assertEquals(url, click(page, "mode-save", "mode" to "REVIEW").location())
+        val judging: Page = client.get(url)
+        assertTrue("리뷰하지 않음" in page.lines && "판정만" in judging.lines, judging.text)
+        assertTrue("ADE가 생성한 PR과 외부 PR을 merge-reviewer 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다. 병합은 직접 진행해야 합니다." in judging.text, judging.text)
+        assertEquals(url, click(judging, "mode-save", "mode" to "MERGE").location())
         val on: Page = client.get(url)
-        assertTrue("꺼짐" in page.lines && "켜짐" in on.lines, on.text)
-        assertTrue("켜져 있습니다. 규칙을 충족한 PR은 merge-reviewer 에이전트가" in on.text && "파일 10개나 300줄" in on.text, on.text)
-        assertEquals(409, click(page, "on").response.statusCode())
+        assertEquals("MERGE", PageForm(on, "mode-save").fields["mode"])
+        assertTrue("판정 결과와 이유를 PR에 댓글로 남깁니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다. 외부 PR에서 결정이 필요한 사항은 최종 결정권자(${viewer.login})에게 PR에서 확인을 요청합니다." in on.text && "파일 10개나 300줄" in on.text, on.text)
 
         val form = PageForm(on, "save")
         // 코드를 쓰는 에이전트는 고를 수 없다. 읽기만 하는 에이전트는 고를 수 있다.
@@ -1106,33 +1109,40 @@ class ProjectPageTest(
         val saved: Page = client.get(url)
         // 저장한 규칙에 없는 기본값을 알리고, 누르면 더한다. 적어 둔 것과 다른 규칙은 그대로다.
         assertTrue("규칙에 없는 보호 경로" in saved.text && "Makefile, *.sh" in saved.text && "migrations, *auth*" in saved.text && "id=\"missing-paths\"" !in on.html, saved.text)
-        assertEquals("true docs\n*.sql 20", PageForm(saved, "save").fields.let { "${it["enabled"]} ${it["protectedPaths"]} ${it["maxLines"]}" })
+        assertEquals("MERGE docs\n*.sql 20", "${PageForm(saved, "mode-save").fields["mode"]} " + PageForm(saved, "save").fields.let { "${it["protectedPaths"]} ${it["maxLines"]}" })
 
         assertEquals(url, click(saved, "add-paths").location())
         val added: Page = client.get(url)
-        assertTrue("id=\"missing-paths\"" !in added.html && PageForm(added, "save").fields.let { it.getValue("protectedPaths").startsWith("docs\n*.sql\nmigration\n") && "${it["enabled"]} ${it["maxLines"]}" == "true 20" }, added.html)
+        assertTrue("id=\"missing-paths\"" !in added.html && PageForm(added, "save").fields.let { it.getValue("protectedPaths").startsWith("docs\n*.sql\nmigration\n") && it["maxLines"] == "20" }, added.html)
+        assertEquals("MERGE", PageForm(added, "mode-save").fields["mode"])
         assertEquals(409, click(saved, "add-paths").response.statusCode())
         jdbcClient.sql("update project_auto_merge set version = version - 1, protected_paths = 'docs\\n*.sql'").update()
 
-        // 병합할 PR은 지금의 값이 채워져 있고, 다른 것을 고치거나 껐다 켜도 그대로다.
+        // 병합할 PR은 지금의 값이 채워져 있고, 다른 것을 고치거나 판정만 했다가 다시 맡겨도 그대로다.
         fun target(page: Page): String? = PageForm(page, "save").fields["goalOnly"]
         assertEquals("false", target(saved))
         assertEquals(url, click(saved, "save", "goalOnly" to "true").location())
         val goalOnly: Page = client.get(url)
-        assertTrue("켜져 있습니다. 목표로 생성한 PR은 merge-reviewer 에이전트가 리뷰한 뒤 자동 병합합니다. 다른 PR은 직접 병합합니다." in goalOnly.text, goalOnly.text)
+        assertTrue("목표로 생성한 PR이 아니면 판정만 합니다. 목표로 생성한 PR 중 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다." in goalOnly.text && "최종 결정권자(" !in goalOnly.text, goalOnly.text)
         assertEquals("true", target(goalOnly))
-        jdbcClient.sql("update project_auto_merge set outside = 'MERGE'").update()
-        assertTrue("ADE가 생성한 다른 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." in client.get(url).text, client.get(url).text)
-        jdbcClient.sql("update project_auto_merge set outside = 'OFF'").update()
         assertEquals(url, click(goalOnly, "save", "maxFiles" to "9").location())
         assertEquals("true true", target(click(client.get(url), "save", "maxFiles" to "많이")) + " " + target(client.get(url)))
-        assertEquals(url, click(client.get(url), "off").location())
-        assertTrue("꺼져 있습니다. 모든 PR을 직접 병합합니다. 켜면 목표로 생성한 PR만 자동 병합합니다." in client.get(url).text, client.get(url).text)
-        assertEquals(url, click(client.get(url), "on").location())
+        listOf("REVIEW", "MERGE").forEach { assertEquals(url, click(client.get(url), "mode-save", "mode" to it).location()) }
         val again: Page = client.get(url)
         assertEquals("true", target(again))
         assertEquals(url, click(again, "save", "goalOnly" to "false").location())
-        assertTrue("규칙을 충족한 PR은 merge-reviewer 에이전트가" in client.get(url).text)
+        assertTrue("목표로 생성한 PR이 아니면" !in client.get(url).text)
+
+        // 자동 병합 범위는 "문서만"에서 시작한다. 고르면 바뀌고, 다른 것을 고치거나 판정만 했다가 다시 맡겨도 그대로다. 없는 값이면 거절하고 적은 것을 둔다.
+        fun scope(page: Page): String? = PageForm(page, "save").fields["scope"]
+        assertEquals(listOf("DOCUMENTS", "SMALL_CHANGES") to "DOCUMENTS", PageForm(client.get(url), "save").choices("scope") to scope(client.get(url)))
+        assertEquals(url, click(client.get(url), "save", "scope" to "SMALL_CHANGES").location())
+        assertTrue("규칙을 충족한 T1, T2 PR은 자동 병합하고, 나머지는" in client.get(url).text, client.get(url).text)
+        assertEquals(url, click(client.get(url), "save", "maxFiles" to "8").location())
+        listOf("REVIEW", "MERGE").forEach { assertEquals(url, click(client.get(url), "mode-save", "mode" to it).location()) }
+        assertEquals("SMALL_CHANGES SMALL_CHANGES", scope(client.get(url)) + " " + scope(click(client.get(url), "save", "maxFiles" to "많이")))
+        assertTrue("자동 병합 범위를 고릅니다." in click(client.get(url), "save", "scope" to "ALL").text)
+        assertEquals(url, click(client.get(url), "save", "scope" to "DOCUMENTS").location())
 
         // 넘긴 이유와 스스로 병합한 것을 작업과 PR의 목록에서 본다.
         val held: String = projects.insertTask(project, "PR_OPENED", issue = 2).also { pullRequest(it, 7, "OPEN") }
@@ -1149,9 +1159,9 @@ class ProjectPageTest(
 
         // 멈춘 이유와 모은 것을 자동 병합 화면에서 본다.
         jdbcClient.sql("update auto_merge set after_status = 'FAILED', revert_url = 'https://github.com/octo/sample/pull/9' where task_id = ?").param(merged).update()
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = 'PR #8 병합 뒤 기준 브랜치의 CI가 실패했습니다.' where project_id = ?").param(project.id.value).update()
         val results: Page = client.get(url)
-        assertTrue(Regex("id=\"state\" class=\"badge tone-critical\">멈춤<").containsMatchIn(results.html), results.html)
+        assertTrue(Regex("id=\"state\" class=\"badge tone-critical\">병합 멈춤<").containsMatchIn(results.html), results.html)
         listOf("자동 병합을 멈췄습니다. PR #8 병합 뒤", "자동 병합 여부를 확인한 ADE의 PR 중 1개가 병합됐고, 그중 1개(100%)는 ADE가 자동 병합했습니다. 병합한 뒤의 CI는 통과 0개, 실패 1개, 알 수 없음 0개입니다.", "직접 검토할 PR", "보호 경로의 파일을 변경했습니다: <i>.sql", "병합한 뒤 CI가 실패했습니다.")
             .forEach { assertTrue(it in results.text, "$it: ${results.text}") }
         assertEquals("https://github.com/octo/sample/pull/9", results.href("$merged-revert"))
@@ -1168,30 +1178,47 @@ class ProjectPageTest(
         assertTrue("<strong>이름</strong>만 바꿨다." in reviewed.html && "<b>끝</b>" in reviewed.text && "id=\"$merged-review\"" in reviewed.html, reviewed.html)
         assertFalse("<b>" in reviewed.html || "자동 리뷰 기록이 없습니다." in reviewed.text)
 
-        assertEquals(url, click(client.get(url), "on").location())
-        assertFalse("자동 병합을 멈췄습니다." in client.get(url).text)
-        assertEquals(url, click(client.get(url), "off").location())
+        // 그대로 두면 판정만 하고, 멈춘 이유는 할 일에서 사라진다.
+        assertEquals(url, click(client.get(url), "keep-halted").location())
+        assertFalse("자동 병합을 멈췄습니다." in client.get(url).text || "id=\"keep-halted\"" in client.get(url).html)
+        assertEquals("REVIEW", PageForm(client.get(url), "mode-save").fields["mode"])
+        assertEquals(url, click(client.get(url), "mode-save", "mode" to "OFF").location())
         val off: Page = client.get(url)
-        assertTrue("꺼져 있습니다." in off.text)
-        // 켜면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 켤 수 있다.
-        assertTrue("켜면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(확인 전 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
-        assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"on\"" in off.html)
+        // 병합까지 맡기면 따를 열린 PR만 보여 준다. 이 서버는 worker를 꺼 두어 GitHub를 읽지 않는다. 그래도 맡길 수 있다.
+        assertTrue("'판정하고 병합'으로 바꾸면 ADE가 main에 연 PR 1개가 바로 이 규칙을 따릅니다(확인 전 1)." in off.text && "worker를 꺼 두어 GitHub를 읽지 않습니다." in off.text, off.text)
+        assertTrue("$held-preview-pr" in off.html && "$merged-preview-pr" !in off.html && "id=\"mode-save\"" in off.html)
         assertFalse("직접 확인해 주세요" in client.get("/ui/tasks/$held").text)
         assertTrue("ADE가 자동 병합했습니다." in client.get("/ui/tasks/$merged").text)
     }
 
     @Test
-    @DisplayName("밖에서 연 PR을 맡을지 자동 병합 화면에서 정한다. 그 PR의 작업은 누구 차례인지와 판정을 말하고, 이슈나 ADE의 검증은 말하지 않는다")
+    @DisplayName("리뷰 설정 화면을 열어 둔 사이에 서버가 자동 병합을 멈추거나 다른 사람이 리뷰를 끄면, 그 화면에서 저장해도 다시 켜지 않는다")
+    fun keepsModeFromStaleForm() {
+        registerAgent.execute(testAgent())
+        val project: Project = projects.create(viewer)
+        val url = "/ui/projects/${project.id.value}/auto-merge"
+        fun mode(): String = jdbcClient.sql("select concat(mode, ' ', ifnull(halted_reason, '-')) from project_auto_merge where project_id = ?").param(project.id.value).query(String::class.java).single()
+        click(client.get(url), "mode-save", "mode" to "MERGE")
+
+        val merging: Page = client.get(url)
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', version = version + 1, halted_reason = 'PR #8' where project_id = ?").param(project.id.value).update()
+        click(merging, "mode-save", "decisionMaker" to "lead")
+        assertEquals("REVIEW PR #8", mode())
+
+        val halted: Page = client.get(url)
+        click(client.get(url), "mode-save", "mode" to "OFF")
+        click(halted, "keep-halted")
+        assertTrue(mode().startsWith("OFF"), mode())
+    }
+
+    @Test
+    @DisplayName("밖에서 연 PR도 같은 설정으로 맡는다. 그 PR의 작업은 누구 차례인지와 판정을 말하고, 이슈나 ADE의 검증은 말하지 않는다")
     fun reviewsOutsidePullRequests() {
         val project: Project = projects.create(viewer)
         val url = "/ui/projects/${project.id.value}/auto-merge"
         registerAgent.execute(testAgent())
         fake.taskAgents = listOf("kotlin-backend")
-        assertTrue("사람이나 다른 AI가 생성한 PR은 확인하지 않습니다." in client.get(url).text)
-        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "REVIEW").location())
-        val on: Page = client.get(url)
-        assertTrue("사람이나 다른 AI가 생성한 PR을 merge-reviewer 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다." in on.text && "꺼져 있습니다." in on.text, on.text)
-        assertEquals("REVIEW", PageForm(on, "outside-save").fields["outside"])
+        assertEquals(url, click(client.get(url), "mode-save", "mode" to "REVIEW").location())
 
         val task: String = projects.insertTask(project, "PR_OPENED", issue = 12).also { pullRequest(it, 12, "OPEN") }
         jdbcClient.sql("update task set kind = 'REVIEW', agent_name = null where id = ?").param(task).update()
@@ -1215,14 +1242,12 @@ class ProjectPageTest(
 
         // 병합까지 맡기면 누구에게 묻는지 말하고, 고른 사람을 채워 둔다. GitHub의 이름이 아니면 까닭을 보인다.
         assertTrue("비워 두면 ${viewer.login} 입니다." in client.get(url).text, client.get(url).text)
-        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "MERGE", "decisionMaker" to "@lead-dev").location())
+        assertEquals(url, click(client.get(url), "mode-save", "mode" to "MERGE", "decisionMaker" to "@lead-dev").location())
         val merging: Page = client.get(url)
-        assertTrue("기준을 충족하면 ADE가 병합하고, 결정이 필요한 사항은 최종 결정권자(lead-dev)에게 PR에서 확인을 요청합니다." in merging.text, merging.text)
-        assertEquals("MERGE lead-dev", PageForm(merging, "outside-save").fields.let { "${it["outside"]} ${it["decisionMaker"]}" })
-        // 규칙을 정한 적이 없으면 밖에서 연 PR을 맡길 때 적어 둔 것이 아니라 지금의 기본값을 쓴다. 더할 것도 없다.
-        jdbcClient.sql("update project_auto_merge set protected_paths = 'docs' where project_id = ? and version = 0").param(project.id.value).update()
+        assertTrue("외부 PR에서 결정이 필요한 사항은 최종 결정권자(lead-dev)에게 PR에서 확인을 요청합니다." in merging.text, merging.text)
+        assertEquals("MERGE lead-dev", PageForm(merging, "mode-save").fields.let { "${it["mode"]} ${it["decisionMaker"]}" })
         assertTrue("id=\"missing-paths\"" !in client.get(url).html && "Makefile" in PageForm(client.get(url), "save").fields.getValue("protectedPaths"), client.get(url).text)
-        assertTrue("최종 결정권자에는 GitHub 이름 하나를 적습니다." in click(client.get(url), "outside-save", "decisionMaker" to "a b").text)
+        assertTrue("최종 결정권자에는 GitHub 이름 하나를 적습니다." in click(client.get(url), "mode-save", "decisionMaker" to "a b").text)
         jdbcClient.sql("update task_fix set base_branch = 'main' where task_id = ?").param(task).update()
         jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, status, asked_at, decider) values ('TASK', ?, ?, ?, 12, '#12의 현재 코드를 병합할까요?', '[\"지금 코드를 병합한다\", \"병합하지 않는다\"]', 'OPEN', utc_timestamp(6), 'lead-dev')")
             .params(task, project.repository.name, project.id.value).update()
@@ -1237,8 +1262,8 @@ class ProjectPageTest(
         judge("HELD", "담당자의 확인이 필요하다고 판정했습니다.")
 
         // 맡지 않기로 하면 할 일이 아니다.
-        assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "OFF").location())
-        assertTrue("이 프로젝트에서는 외부 PR을 맡지 않습니다" in show().text, show().text)
+        assertEquals(url, click(client.get(url), "mode-save", "mode" to "OFF").location())
+        assertTrue("이 프로젝트에서는 PR을 리뷰하지 않습니다" in show().text, show().text)
         assertFalse("$task-pr" in client.get(url).html)
     }
 
@@ -1252,19 +1277,19 @@ class ProjectPageTest(
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at) values (?, 'WAITING', 'c', utc_timestamp(6), ?, 1, utc_timestamp(6))").params(opened, AutoMergeState.BASE_FAILED).update()
 
         jdbcClient.sql(
-            "insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+            "insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
         ).param(project.id.value).update()
 
         assertTrue("기준 브랜치의 CI 문제를 해결해 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
         jdbcClient.sql("update auto_merge set reason = '앞의 PR을 기다립니다.'").update()
-        assertTrue("ADE가 병합할 PR입니다" in show(opened).text)
+        assertTrue("ADE가 확인하고 있는 PR입니다" in show(opened).text)
         jdbcClient.sql("update auto_merge set updated_at = utc_timestamp(6) - interval 2 hour").update()
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 2 hour where id = ?").param(opened).update()
         assertTrue("한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다." in show(opened).text, show(opened).text)
 
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertTrue("프로젝트를 멈춰 두어 '다시 시도'를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
-        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
+        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 확인하고 있는 PR입니다" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
         assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
 

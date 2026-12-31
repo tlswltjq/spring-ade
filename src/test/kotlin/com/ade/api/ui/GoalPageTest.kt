@@ -11,9 +11,9 @@ import com.ade.domain.Goal
 import com.ade.domain.GoalFinding
 import com.ade.domain.GoalIssue
 import com.ade.domain.GoalIssueStatus
+import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalRound
-import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalStatus
 import com.ade.domain.InquiryContent
 import com.ade.domain.InquiryDesk
@@ -84,7 +84,7 @@ class GoalPageTest(
     fun starts() {
         val page: Page = client.get(home)
         assertTrue(page.text.indexOf("무엇을 만들까요?") in 0 until page.text.indexOf("다음 단계"), page.text)
-        assertTrue("예상 비용 $30까지 사용합니다." in page.text && "안전한 PR은 자동 병합하고" in page.text, page.text)
+        assertTrue("예상 비용 $30까지 사용합니다." in page.text && "자동 병합이 꺼져 있습니다. PR을 직접 병합해야" in page.text, page.text)
         assertFalse("공개 저장소라" in page.text || "id=\"goals\"" in page.html)
         val form = PageForm(page, "run")
         val instruction = "로그인 <b>실패</b>를 고친다\r\n이유를 보여 준다"
@@ -142,15 +142,11 @@ class GoalPageTest(
         halted.line("문제가 생겨 자동 병합을 멈춰 두었습니다.")
         assertEquals("$home/auto-merge", halted.href("auto-merge"))
 
-        // 백업에서 되살린 뒤에는 그전에 있던 프로젝트의 자동 병합을 켜지 않는다.
-        jdbcClient.sql("delete from project_auto_merge").update()
-        client.get(home).line("안전한 PR은 자동 병합하고")
-        jdbcClient.sql("insert into restoration (restored_at, settled_at) values (utc_timestamp(6) + interval 1 second, utc_timestamp(6))").update()
-        try {
-            client.get(home).line("자동 병합이 꺼져 있습니다. PR을 직접 병합해야")
-        } finally {
-            jdbcClient.sql("delete from restoration").update()
-        }
+        // 켰으면 어디까지 스스로 병합하는지 적는다.
+        jdbcClient.sql("update project_auto_merge set mode = 'MERGE', halted_reason = null").update()
+        client.get(home).line("문서만 변경한 PR은 자동 병합하고, 나머지는 리뷰한 뒤 승인을 요청합니다.")
+        jdbcClient.sql("update project_auto_merge set scope = 'SMALL_CHANGES'").update()
+        client.get(home).line("안전한 PR은 자동 병합하고, 나머지는 검토를 요청합니다.")
 
         listOf("agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
         assertTrue(PageForm(client.get(home), "run").isDisabled)
@@ -181,7 +177,7 @@ class GoalPageTest(
         assertTrue("<rect class=\"fill\" width=\"25\" height=\"1\"" in page.html, page.html)
         val rows: List<String> = page.lines.subList(page.lines.indexOf("이슈 상태 PR GitHub") + 1, page.lines.indexOf("완료 조건"))
         assertEquals(
-            listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: 자동 병합이 꺼져 있어 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 선행 이슈가 완료되지 않아 시작하지 않았습니다. 막힘"), rows,
+            listOf("#101 이슈 1 병합됨 PR #11 이슈 #101", "#102 이슈 2 PR #12: ADE가 PR을 리뷰하거나 병합하지 않는 프로젝트라 직접 병합해야 합니다. 확인 필요 PR #12 이슈 #102", "#103 이슈 3 검증 <i>실패</i> 실패 이슈 #103", "이슈 4 앞 이슈 #103 선행 이슈가 완료되지 않아 시작하지 않았습니다. 막힘"), rows,
         )
         assertEquals("/ui/tasks/$failed", page.href(failed))
         assertEquals("https://github.com/${project.repository.name}/pull/12", page.href("${second.taskId?.value}-pr"))
@@ -452,6 +448,6 @@ class GoalPageTest(
     ).params(task.value, project.repository.name, project.id.value, question).update()
 
     private fun saveAutoMerge(halted: String?) = jdbcClient.sql(
-        "insert into project_auto_merge (project_id, enabled, merge_method, max_files, max_lines, protected_paths, version, halted_reason, updated_at) values (?, false, 'MERGE', 10, 300, '', 1, ?, now(6))",
-    ).param(1, project.id.value).param(2, halted).update()
+        "insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, halted_reason, updated_at) values (?, ?, 'merge-reviewer', 'MERGE', 10, 300, '', 1, ?, now(6))",
+    ).param(1, project.id.value).param(2, if (halted == null) "OFF" else "REVIEW").param(3, halted).update()
 }

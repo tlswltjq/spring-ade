@@ -1,7 +1,7 @@
 package com.ade.api.ui
 
 import com.ade.ConditionalOnAppMode
-import com.ade.application.ChooseOutsideReview
+import com.ade.application.ChooseReviewMode
 import com.ade.application.GetAutoMerge
 import com.ade.application.GetAutoMergeResults
 import com.ade.application.GetDecisionMaker
@@ -9,12 +9,11 @@ import com.ade.application.GetDefaultAgents
 import com.ade.application.GetProjectSetup
 import com.ade.application.PreviewAutoMerge
 import com.ade.application.SaveAutoMerge
-import com.ade.application.TurnOffAutoMerge
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.GitHubSite
-import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectSetup
+import com.ade.domain.ReviewMode
 import com.ade.domain.Viewer
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Clock
@@ -33,8 +32,7 @@ class AutoMergePageController(
     private val getDefaultAgents: GetDefaultAgents,
     private val getAutoMerge: GetAutoMerge,
     private val saveAutoMerge: SaveAutoMerge,
-    private val turnOffAutoMerge: TurnOffAutoMerge,
-    private val chooseOutsideReview: ChooseOutsideReview,
+    private val chooseReviewMode: ChooseReviewMode,
     private val getDecisionMaker: GetDecisionMaker,
     private val getAutoMergeResults: GetAutoMergeResults,
     private val previewAutoMerge: PreviewAutoMerge,
@@ -47,12 +45,12 @@ class AutoMergePageController(
     // 거절되면 적은 값을 그대로 두고 이유를 보여 준다.
     @PostMapping("/ui/projects/{id}/auto-merge")
     fun save(
-        viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam enabled: Boolean, @RequestParam goalOnly: Boolean?, @RequestParam reviewer: String, @RequestParam method: String,
+        viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, @RequestParam goalOnly: Boolean?, @RequestParam scope: String?, @RequestParam reviewer: String, @RequestParam method: String,
         @RequestParam maxFiles: String, @RequestParam maxLines: String, @RequestParam protectedPaths: String, response: HttpServletResponse, model: Model,
     ): String {
-        val form = AutoMergeForm(enabled, goalOnly, reviewer, method, maxFiles, maxLines, protectedPaths)
+        val form = AutoMergeForm(goalOnly, scope, reviewer, method, maxFiles, maxLines, protectedPaths)
         return try {
-            saveAutoMerge.execute(viewer, ProjectId(id), form.toPolicy(version), keepsGoalOnly = goalOnly == null)
+            saveAutoMerge.execute(viewer, ProjectId(id), form.toPolicy(version, getAutoMerge.execute(viewer, ProjectId(id))))
             DONE
         } catch (e: RuntimeException) {
             response.status = ProjectRejection.codeOf(e).status.value()
@@ -60,27 +58,13 @@ class AutoMergePageController(
         }
     }
 
-    // 고를 것 없이 지금의 규칙으로 켠다. 처음이면 기본값이다.
-    @PostMapping("/ui/projects/{id}/auto-merge/on")
-    fun turnOn(viewer: Viewer, @PathVariable id: String, @RequestParam version: Int, response: HttpServletResponse, model: Model): String = try {
-        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, ProjectId(id)).copy(enabled = true, version = version)
-        saveAutoMerge.execute(viewer, ProjectId(id), policy)
+    // 나머지 규칙은 그대로 둔다. 처음이면 기본값이다. seen은 보고 있던 화면의 version이다.
+    @PostMapping("/ui/projects/{id}/auto-merge/mode")
+    fun chooseMode(
+        viewer: Viewer, @PathVariable id: String, @RequestParam mode: ReviewMode, @RequestParam decisionMaker: String?, @RequestParam seen: Int?, response: HttpServletResponse, model: Model,
+    ): String = try {
+        chooseReviewMode.execute(viewer, ProjectId(id), mode, decisionMaker, seen)
         DONE
-    } catch (e: RuntimeException) {
-        response.status = ProjectRejection.codeOf(e).status.value()
-        show(viewer, id, form = null, ProjectRejection.messageOf(e), model)
-    }
-
-    @PostMapping("/ui/projects/{id}/auto-merge/off")
-    fun turnOff(viewer: Viewer, @PathVariable id: String, @RequestParam seen: Int?): String {
-        turnOffAutoMerge.execute(viewer, ProjectId(id), seen)
-        return DONE
-    }
-
-    @PostMapping("/ui/projects/{id}/auto-merge/outside")
-    fun chooseOutside(viewer: Viewer, @PathVariable id: String, @RequestParam outside: OutsideReview, @RequestParam decisionMaker: String?, response: HttpServletResponse, model: Model): String = try {
-        chooseOutsideReview.execute(viewer, ProjectId(id), outside, decisionMaker)
-        "$DONE#outside"
     } catch (e: RuntimeException) {
         response.status = ProjectRejection.codeOf(e).status.value()
         show(viewer, id, form = null, ProjectRejection.messageOf(e), model)

@@ -118,7 +118,7 @@ class TaskEvidence(
             val handed: String? = state?.takeIf { it.status == AutoMergeStatus.HELD && detail.end == null }?.reason?.let { "${if (isOutside) "" else "직접 확인이 필요한 이유: "}${it.replace("`", "")}" }
             if (review == null) return when {
                 detail.pullRequest == null -> EvidenceRow.todo("review", "ADE의 리뷰", "PR을 열기 전입니다.")
-                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", if (isOutside) state.reason.orEmpty() else "자동 병합하기 전에 ADE가 리뷰합니다.")
+                detail.end == null && state != null && state.status != AutoMergeStatus.HELD -> EvidenceRow.todo("review", "ADE의 리뷰", if (isOutside) state.reason.orEmpty() else "CI가 통과하면 ADE가 리뷰합니다.")
                 else -> EvidenceRow("review", "ADE의 리뷰", Badge("기록 없음", "plain"), "ADE의 리뷰 기록이 없습니다.", listOfNotNull(handed, "GitHub에서 사람이 한 리뷰는 여기에 나오지 않습니다."))
             }
             val task: Task = detail.history.task
@@ -142,17 +142,17 @@ class TaskEvidence(
                 FixResult.HELD -> when {
                     !review.isReviewUnfinished -> Badge("확인 필요", "warning") to "병합 가능하다고 판단하지 않았습니다."
                     state?.status == AutoMergeStatus.HELD -> Badge("확인 필요", "warning") to "리뷰를 완료하지 못해 직접 확인이 필요합니다."
-                    // 한 번 더 하거나, 그사이 자동 병합을 껐다.
+                    // 한 번 더 하거나, 그사이 리뷰하지 않기로 했다.
                     else -> Badge("끝나지 않음", "warning") to "리뷰를 완료하지 못했습니다."
                 }
-                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to if (isOutside) "리뷰하는 동안 PR이 종료되거나 변경됐거나, 외부 PR을 맡지 않도록 설정이 변경되어 리뷰를 중단했습니다." else "리뷰하는 동안 PR이 종료되거나 변경되어 리뷰를 중단했습니다."
+                FixResult.PUSHED, FixResult.NO_CHANGES, FixResult.DROPPED -> Badge("그만둠", "plain") to "리뷰하는 동안 PR이 종료되거나 변경됐거나, PR을 리뷰하지 않도록 설정이 변경되어 리뷰를 중단했습니다."
                 null -> when {
                     current && task.status == TaskStatus.RUNNING -> Badge("리뷰 중", "running") to "리뷰하고 있습니다."
                     current && task.status == TaskStatus.QUEUED -> Badge("대기 중", "plain") to "리뷰할 차례를 기다립니다."
                     else -> Badge("끝나지 않음", "plain") to "리뷰를 완료하지 못했습니다."
                 }
             }
-            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && old == null && detail.end == null }?.reason?.let { if (isOutside) it else "자동 병합: $it" }
+            val next: String? = state?.takeIf { it.status == AutoMergeStatus.WAITING && review.isReviewUnfinished && old == null && detail.end == null }?.reason?.let { if (isOutside) it else "리뷰와 병합: $it" }
             return EvidenceRow(
                 "review", "ADE의 리뷰", if (old == null) badge else if (cause.isAgainst(task)) Badge("지난 커밋", "warning") else Badge("지난 기준 브랜치", "warning"),
                 old ?: summary,
@@ -165,7 +165,7 @@ class TaskEvidence(
             detail.pullRequest == null -> EvidenceRow.todo("merge", "병합", "PR을 열기 전입니다.")
             detail.end == null -> EvidenceRow.todo("merge", "병합", "PR이 열려 있습니다.")
             detail.end == PullRequestState.CLOSED -> EvidenceRow("merge", "병합", Badge("닫힘", "plain"), "병합하지 않고 PR을 닫았습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
-            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), detail.mergeAnswer?.let { "${it.answer?.by ?: it.decider}가 ${it.id.label}에 병합한다고 답해 ADE가 병합했습니다." } ?: "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
+            detail.isMergedByAde -> EvidenceRow("merge", "병합", Badge("ADE가 병합", "good"), detail.mergeAnswer?.let { if (it.answer?.isReview == true) "${it.answer.by}가 GitHub에서 Approve해 ADE가 병합했습니다." else "${it.answer?.by ?: it.decider}가 ${it.id.label}에 병합한다고 답해 ADE가 병합했습니다." } ?: "프로젝트의 자동 병합 규칙에 따라 ADE가 병합했습니다. 사람의 승인은 기다리지 않았습니다.", at = detail.autoMerge?.let { times.moment(it.updatedAt) })
             else -> EvidenceRow("merge", "병합", Badge("사람이 병합", "good"), "ADE가 아니라 사람이 GitHub에서 병합했습니다.", at = detail.pullRequest.endedAt?.let { times.moment(it) })
         }
 
@@ -183,7 +183,7 @@ class TaskEvidence(
             return EvidenceRow("after", "병합 뒤 CI", badge, summary, listOfNotNull("${detail.hold?.cause} 지금은 ADE가 이 CI를 보지 않습니다.".takeIf { detail.hold != null && detail.pullRequest?.baseCi?.status == AfterMerge.WATCHING }), link = detail.autoMerge?.revertUrl?.substringAfterLast('/')?.toIntOrNull()?.let { EvidenceLink("롤백 PR #$it", site.pullRequest(detail.history.task.repo, it), external = true) })
         }
 
-        // 밖에서 연 PR을 병합한 근거가 된 답. 묻지 않고 병합했으면 없다.
+        // 병합한 근거가 된 답이나 Approve. 규칙에 따라 스스로 병합했으면 없다.
         private val TaskDetail.mergeAnswer: Inquiry? get() = history.inquiries.find { it.id == autoMerge?.inquiryId && it.answer != null }
 
         private val TaskDetail.isMergedByAde: Boolean get() = autoMerge?.status == AutoMergeStatus.MERGED

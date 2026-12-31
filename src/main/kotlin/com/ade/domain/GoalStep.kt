@@ -73,13 +73,19 @@ enum class GoalObstacle(
         const val FINISH = "끝난 것으로 한다"
 
         // 자동 병합이 스스로 멈췄을 때 PERSON의 이유. 병합한 뒤 CI가 실패했으면, 열린 PR을 병합할 때 깨진 것 위에 더 쌓인다.
-        const val HALTED = "자동 병합이 중단된 원인을 먼저 해결하고 다시 켜 주세요. 이후 남은 PR이 병합되면 답변하지 않아도 이어서 진행합니다."
+        const val HALTED = "자동 병합이 중단된 원인을 먼저 해결하고 '판정하고 병합'을 다시 선택해 주세요. 이후 남은 PR이 병합되면 답변하지 않아도 이어서 진행합니다."
 
         // 나눈 이슈가 상한을 넘었을 때의 계속하라는 선택지(GoalPlanRecorder).
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"
 
         // 직접 쓴 답도 뜻이 뚜렷하면 멈춘다. 그대로 넘기면 계속하라는 답이 된다. 고른 것이면 STOP만 본다. 나누는 agent가 낸 선택지가 "취소"일 수 있다.
-        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.trim()?.trimEnd('.', '!', '~') in STOPS)
+        fun isStop(answer: GoalAnswer): Boolean = answer.chosen == STOP || (answer.chosen == null && answer.answer?.let { isStopWord(it) } == true)
+
+        // 글 전체가 멈추라는 말 하나인지.
+        fun isStopWord(text: String): Boolean = text.trim().trimEnd('.', '!', '~') in STOPS
+
+        // 서버가 물은 것인지. 나누는 agent가 물었으면 false다. 서버가 물은 것은 선택지로 정한다. 글로 답하면 무슨 뜻이든 계속하라는 답이 된다.
+        fun isAskedByServer(question: String): Boolean = entries.any { it != QUESTION && it.question == question }
 
         // "/ade" 뒤에 쓴 말이 목표를 멈추라는 것뿐인지. 질문의 답보다 넓게 본다. 답에서 "취소해 주세요"는 물은 것을 취소하라는 말일 수 있고, 멈추면 되돌릴 수 없다.
         // 긴 글에서는 정규식이 stack을 다 쓴다. 멈추라고만 한 말은 짧다.

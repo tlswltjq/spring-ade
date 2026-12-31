@@ -7,10 +7,10 @@ import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeResult
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.ProjectMover
 import com.ade.domain.RestorationSettler
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import com.ade.storage.ProjectRepository
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -235,7 +235,7 @@ class OutsideDecisionTest(
     @DisplayName("결정권자가 번호 없이 시키거나 없는 번호로 답하면 답하는 법을 알린다. 저장소에 권한이 없으면 까닭을 알린다. 말없이 버리지 않는다")
     fun explainsUnusableAnswer() {
         val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead-dev")
         hold()
         open(12)
         track()
@@ -286,7 +286,7 @@ class OutsideDecisionTest(
         val task: TaskId = open(12)
         track()
         val asked: InquiryId = question()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead_dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead_dev")
         post("/ade ${asked.label} 1")
         track(2)
         assertEquals(emptyList<String>(), pullRequests.merged.toList())

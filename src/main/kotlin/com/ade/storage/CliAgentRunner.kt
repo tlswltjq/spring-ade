@@ -18,9 +18,10 @@ class CliAgentRunner(
     credentials: ResourceCredentials,
     modelPrices: ModelPrices,
     jsonMapper: JsonMapper,
+    codexLogins: CodexLogins,
 ) : AgentRunner {
     private val claude = ClaudeCliAgentRunner(launcher, credentials, jsonMapper)
-    private val codex = CodexCliAgentRunner(launcher, credentials, modelPrices, jsonMapper)
+    private val codex = CodexCliAgentRunner(launcher, credentials, modelPrices, jsonMapper, codexLogins)
 
     override fun run(job: AgentJob): AgentResult = when (job.assignment.agent.profile.executor) {
         AgentExecutor.CLAUDE_CLI -> claude.run(job)

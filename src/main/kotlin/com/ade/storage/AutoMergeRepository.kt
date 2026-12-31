@@ -7,7 +7,8 @@ import com.ade.domain.AutoMergeState
 import com.ade.domain.AutoMergeStatus
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeMethod
-import com.ade.domain.OutsideReview
+import com.ade.domain.MergeScope
+import com.ade.domain.ReviewMode
 import com.ade.domain.ProjectId
 import com.ade.domain.TaskId
 import java.sql.ResultSet
@@ -24,6 +25,10 @@ class AutoMergeRepository(
     fun findPolicy(id: ProjectId): AutoMergePolicy =
         jdbcClient.sql("select * from project_auto_merge where project_id = ?").param(id.value).query { row, _ -> toPolicy(row) }.optional().orElse(AutoMergePolicy.DEFAULT)
 
+    // 규칙이나 밖에서 연 PR을 맡는 범위를 마지막으로 저장한 때. 저장한 적이 없으면 없다.
+    fun findPolicyChangedAt(id: ProjectId): Instant? =
+        jdbcClient.sql("select updated_at from project_auto_merge where project_id = ?").param(id.value).query { row, _ -> row.instant("updated_at") }.optional().orElse(null)
+
     // 저장한 적이 없는 프로젝트는 나오지 않는다.
     fun findPolicies(ids: List<ProjectId>): Map<ProjectId, AutoMergePolicy> =
         if (ids.isEmpty()) emptyMap()
@@ -32,20 +37,23 @@ class AutoMergeRepository(
     fun savePolicy(id: ProjectId, policy: AutoMergePolicy, now: Instant) {
         jdbcClient.sql(
             """
-            insert into project_auto_merge (project_id, enabled, goal_only, outside, decision_maker, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
+            insert into project_auto_merge (project_id, mode, goal_only, scope, decision_maker, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
-            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, outside = new.outside, decision_maker = new.decision_maker, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
+            on duplicate key update mode = new.mode, goal_only = new.goal_only, scope = new.scope, decision_maker = new.decision_maker, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
                 protected_paths = new.protected_paths, version = new.version, updated_at = new.updated_at
             """,
         ).params(
-            listOf(id.value, policy.enabled, policy.goalOnly, policy.outside.name, policy.decisionMaker, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
+            listOf(id.value, policy.mode.name, policy.goalOnly, policy.scope.name, policy.decisionMaker, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
         ).update()
     }
 
-    // 모든 프로젝트에서 끈다. 밖에서 연 PR도 맡지 않는다. 스스로 병합하던 프로젝트의 수를 돌려준다.
+    // 모든 프로젝트에서 PR을 리뷰하지 않는다. 자동 병합하던 프로젝트의 수를 돌려준다. reason은 그 프로젝트와 이미 병합을 멈춘 프로젝트에만 적는다.
     fun turnOffAll(reason: String, now: Instant): Int {
-        jdbcClient.sql("update project_auto_merge set outside = 'OFF', updated_at = ? where outside <> 'OFF'").param(now.toDateTime()).update()
-        return jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?, version = version + 1, updated_at = ? where enabled").params(reason, now.toDateTime()).update()
+        // version이 0이면 적힌 보호 경로 대신 지금의 기본값을 쓴다(toPolicy). 번호를 올리기 전에 그것을 적는다.
+        jdbcClient.sql(
+            "update project_auto_merge set mode = 'OFF', halted_reason = if(halted_reason is null, null, ?), protected_paths = if(version = 0, ?, protected_paths), version = version + 1, updated_at = ? where mode = 'REVIEW'",
+        ).params(reason, AutoMergePolicy.DEFAULT.protectedPaths.joinToString("\n"), now.toDateTime()).update()
+        return jdbcClient.sql("update project_auto_merge set mode = 'OFF', halted_reason = ?, version = version + 1, updated_at = ? where mode = 'MERGE'").params(reason, now.toDateTime()).update()
     }
 
     fun find(id: TaskId): AutoMergeState? = jdbcClient.sql("select * from auto_merge where task_id = ?").param(id.value).query { row, _ -> toState(row) }.optional().orElse(null)
@@ -63,9 +71,16 @@ class AutoMergeRepository(
         jdbcClient.sql("update auto_merge a join task t on t.id = a.task_id set a.notified = null where t.project_id = ? and t.kind = 'REVIEW' and a.status in ('HELD', 'RETURNED')").param(id.value).update()
     }
 
-    // 밖에서 연 PR이 병합하지 않고 닫혔다. 다시 열려도 닫았던 것을 잊지 않는다(AutoMergeState.closedAt).
+    // 밖에서 연 PR이 병합하지 않고 닫혔거나, ADE가 연 PR의 실패한 작업을 사람이 그만뒀다. 다시 열거나 이어서 해도 잊지 않는다(AutoMergeState.closedAt).
+    // 자동 병합이 아직 보지 않은 ADE의 PR이면 새로 적는다. 자동 병합을 나중에 켜도 그만두기 전의 Approve로 병합하지 않는다.
     fun markClosed(id: TaskId, now: Instant) {
-        jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update()
+        if (jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update() > 0) return
+        jdbcClient.sql(
+            """
+            insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at, closed_at)
+            select p.task_id, 'HELD', coalesce(p.head_commit, ''), ?, '작업을 그만뒀습니다.', 0, ?, ? from pull_request p join task t on t.id = p.task_id where p.task_id = ? and p.state = 'OPEN' and t.kind <> 'REVIEW'
+            """,
+        ).params(now.toDateTime(), now.toDateTime(), now.toDateTime(), id.value).update()
     }
 
     // closedAt은 바꾸지 않는다(markClosed).
@@ -86,15 +101,16 @@ class AutoMergeRepository(
     // 충돌을 푸는 중이면 CI를 보지 않는다. 풀기 전의 commit에서 돈 것이다.
     // 속한 Goal이 멈췄거나 상한에 닿았어도 그렇다. 병합하지 않기로 규칙을 바꿔 더는 보지 않는 것도 그렇다. 다만 이미 병합을 시켰으면(MERGING) 끝났는지 알 때까지 센다.
     // 그 병합을 다시 시키지 않으므로, 오래 답이 없으면 하지 못한 것으로 본다(MergeSender.MERGE_FORGOTTEN).
+    // 최종 결정권자가 Approve한 것(inquiry_id)은 작업이 실패했거나 취소됐어도 센다.
     // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있어 작업의 상태를 보지 않는다. 볼 때마다 때를 새로 적으므로, 오래 그대로면 읽다가 거듭 실패하는 것이다. 그 하나가 다른 PR을 모두 막지 않게 세지 않는다.
     fun hasOtherActive(id: ProjectId, except: TaskId): Boolean = jdbcClient.sql(
         """
         select count(*) from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id join project_auto_merge rule on rule.project_id = t.project_id
          where t.project_id = ? and a.task_id <> ? and a.status in ('ACTIVE', 'MERGING') and p.state = 'OPEN'
            and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')
-             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and (t.kind = 'REVIEW' or t.status in ('PR_OPENED', 'QUEUED', 'RUNNING'))
+             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and (t.kind = 'REVIEW' or a.inquiry_id is not null or t.status in ('PR_OPENED', 'QUEUED', 'RUNNING'))
            and ((a.status = 'MERGING' and a.updated_at > utc_timestamp(6) - interval 1 hour)
-             or (${TaskSql.GOAL_READY} and case when t.kind = 'REVIEW' then rule.outside = 'MERGE' and a.updated_at > utc_timestamp(6) - interval 1 hour else rule.enabled end))
+             or (${TaskSql.GOAL_READY} and rule.mode = 'MERGE' and (not rule.goal_only or t.goal_id is not null) and (t.kind <> 'REVIEW' or a.updated_at > utc_timestamp(6) - interval 1 hour)))
         """,
     ).params(id.value, except.value).query(Int::class.java).single() > 0
 
@@ -155,7 +171,7 @@ class AutoMergeRepository(
     fun findHeld(id: ProjectId, limit: Int): List<AutoMergeState> = jdbcClient.sql(
         """
         select a.* from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id left join project_auto_merge rule on rule.project_id = t.project_id
-         where t.project_id = ? and a.status = 'HELD' and p.state = 'OPEN' and (t.kind <> 'REVIEW' or coalesce(rule.outside <> 'OFF', false))
+         where t.project_id = ? and a.status = 'HELD' and p.state = 'OPEN' and (t.kind <> 'REVIEW' or coalesce(rule.mode <> 'OFF', false))
          order by a.head_since, a.task_id limit ?
         """,
     ).params(id.value, limit).query { row, _ -> toState(row) }.list()
@@ -166,7 +182,7 @@ class AutoMergeRepository(
     ).params(id.value, limit).query { row, _ -> toState(row) }.list()
 
     private fun toPolicy(row: ResultSet) = AutoMergePolicy(
-        enabled = row.getBoolean("enabled"),
+        mode = ReviewMode.valueOf(row.getString("mode")),
         reviewer = row.getString("reviewer"),
         method = MergeMethod.valueOf(row.getString("merge_method")),
         maxFiles = row.getInt("max_files"),
@@ -176,8 +192,8 @@ class AutoMergeRepository(
         version = row.getInt("version"),
         haltedReason = row.getString("halted_reason"),
         goalOnly = row.getBoolean("goal_only"),
-        outside = OutsideReview.valueOf(row.getString("outside")),
         decisionMaker = row.getString("decision_maker"),
+        scope = MergeScope.valueOf(row.getString("scope")),
     )
 
     private fun toState(row: ResultSet) = AutoMergeState(

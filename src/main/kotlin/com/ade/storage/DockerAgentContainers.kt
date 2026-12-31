@@ -11,6 +11,8 @@ import com.ade.domain.Workspace
 import com.ade.domain.WorkspaceRoot
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileAttribute
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.PriorityBlockingQueue
@@ -69,10 +71,11 @@ class DockerAgentContainers(
         runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String>,
-    ): AgentContainer = start(owner, workspace, runtime, command, environment, isCheck = false)
+        startupFiles: StartupFiles?,
+    ): AgentContainer = start(owner, workspace, runtime, command, environment, startupFiles, isCheck = false)
 
     override fun startCheck(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>): AgentContainer =
-        start(owner, workspace, runtime, command, emptyMap(), isCheck = true)
+        start(owner, workspace, runtime, command, emptyMap(), startupFiles = null, isCheck = true)
 
     override fun startBare(owner: ContainerOwner, image: String, command: List<String>, environment: Map<String, String>): AgentContainer {
         // 저장소마다 설치한 것은 필요 없다. 모델의 API에는 공통 network로 연결한다.
@@ -81,7 +84,7 @@ class DockerAgentContainers(
         val name = "ade-${owner.containerId}"
         val files: Path = writeFiles(name, userId(root), place)
         val process: Process = run(owner, userId(root), place, command, environment, name, mounts = bind(files.resolve("passwd"), "/etc/passwd", readOnly = true))
-        return AgentContainer(name, "$image@${place.imageId}", process, docker, files, onRemoved = {})
+        return AgentContainer(name, "$image@${place.imageId}", process, docker, files, startupFiles = emptyList(), onRemoved = {})
     }
 
     private fun start(
@@ -90,6 +93,7 @@ class DockerAgentContainers(
         runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String>,
+        startupFiles: StartupFiles?,
         isCheck: Boolean,
     ): AgentContainer {
         // 이미 있어 확인만 한다(TaskPreparer, ChangeVerifier).
@@ -103,11 +107,15 @@ class DockerAgentContainers(
         val volume: Int = checkNotNull(freeVolumes.poll()) { "함께 띄울 수 있는 container의 수를 넘었습니다." }
         val volumes: String = place.volume + (if (isCheck) "-check" else "") + if (volume == 0) "" else "-${volume + 1}"
         try {
-            val process: Process = run(owner, user, place, command, environment, name, mounts(workspace, files, volumes))
+            val startup: List<Path> = startupFiles?.let { writeStartupFiles(files, it) }.orEmpty()
+            val startupMount: List<String> = startupFiles?.let { bind(files.resolve(STARTUP), it.directory) }.orEmpty()
+            val process: Process = run(owner, user, place, command, environment, name, mounts(workspace, files, volumes) + startupMount)
             // 같은 이름으로 image를 다시 만들 수 있다. 무엇으로 실행했는지는 id로 남긴다.
-            return AgentContainer(name, "${runtime.image}@${place.imageId}", process, docker, files, onRemoved = { freeVolumes.add(volume) })
+            return AgentContainer(name, "${runtime.image}@${place.imageId}", process, docker, files, startup, onRemoved = { freeVolumes.add(volume) })
         } catch (e: Exception) {
             freeVolumes.add(volume)
+            // 띄우지 못한 container의 인증 정보를 남기지 않는다.
+            FileSystemUtils.deleteRecursively(files.resolve(STARTUP))
             throw e
         }
     }
@@ -212,6 +220,19 @@ class DockerAgentContainers(
         return files
     }
 
+    // 시작할 때만 읽는 파일을 폴더 하나에 만든다. 폴더째 연결해야 서버가 지운 것이 container에서도 사라진다.
+    private fun writeStartupFiles(files: Path, startup: StartupFiles): List<Path> {
+        val isPosix: Boolean = "posix" in root.fileSystem.supportedFileAttributeViews()
+        // 이 컴퓨터의 다른 사용자가 읽지 못하게 만든 뒤에 내용을 쓴다.
+        fun onlyOwner(permissions: String): Array<FileAttribute<*>> = if (isPosix) arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions))) else emptyArray()
+        val directory: Path = Files.createDirectory(files.resolve(STARTUP), *onlyOwner("rwx------"))
+        return startup.files.map { (name, content) ->
+            val file: Path = Files.createFile(directory.resolve(name), *onlyOwner("rw-------"))
+            file.writeText(content)
+            file
+        }
+    }
+
     private fun mavenSettings(place: ContainerPlace): String {
         val proxies: String = listOf("http", "https").joinToString("\n") {
             "<proxy><id>ade-$it</id><protocol>$it</protocol><host>${place.proxyHost}</host><port>${place.proxyPort}</port><nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>"
@@ -261,6 +282,9 @@ class DockerAgentContainers(
     companion object {
         private const val HOME = "/home/agent"
 
+        // 시작할 때만 읽는 파일을 두는, container마다의 폴더.
+        private const val STARTUP = "startup"
+
         // 받은 것을 남기는 홈 폴더 안의 폴더. 앞은 volume의 이름 뒤에 붙인다. 마지막은 Gradle이 아닌 도구들의 cache다(docker/agent/Dockerfile).
         private val DOWNLOADS: Map<String, String> = mapOf("caches" to ".gradle/caches", "wrapper" to ".gradle/wrapper", "downloads" to ".downloads")
     }
@@ -273,10 +297,14 @@ class AgentContainer(
     override val process: Process,
     private val docker: CommandLine,
     private val files: Path,
+    // 시작할 때만 읽는 파일. 서버의 경로다.
+    private val startupFiles: List<Path>,
     // container를 지운 뒤에 부른다.
     private val onRemoved: () -> Unit,
 ) : RunningAgent {
     private var closed = false
+
+    override fun removeStartupFiles() = startupFiles.forEach { Files.deleteIfExists(it) }
 
     override fun signal(signal: String) {
         // 막 시작해서 container가 아직 없으면 생길 때까지 다시 보낸다.

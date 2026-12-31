@@ -14,6 +14,7 @@ import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.AgentUsage
+import com.ade.domain.AutoMergePolicy
 import com.ade.domain.CancelSignals
 import com.ade.domain.CiStatus
 import com.ade.domain.Goal
@@ -35,6 +36,7 @@ import com.ade.domain.Publication
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.RepositoryRef
+import com.ade.domain.ReviewMode
 import com.ade.domain.SubmissionKey
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -88,6 +90,7 @@ class GoalCrashTest(
     @param:Autowired private val crash: CrashPoint,
     @param:Autowired private val gitHub: FakeGoalIssues,
     @param:Autowired private val registerAgent: RegisterAgent,
+    @param:Autowired private val saveAutoMerge: SaveAutoMerge,
     @param:Autowired private val startGoal: StartGoal,
     @param:Autowired private val stopGoal: StopGoal,
     @param:Autowired private val advanceGoals: AdvanceGoals,
@@ -140,6 +143,8 @@ class GoalCrashTest(
         goalId = null
         registerAgent.execute(testAgent())
         project = testProjects.create(viewer)
+        // 켜지 않으면 PR이 병합된 것을 읽기 전에 죽었을 때, 사람이 병합할 PR이 남았다고 한 번 더 묻는다.
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE, goalOnly = true))
         key = SubmissionKey(UUID.randomUUID().toString())
         ciRuns.status = { CiStatus.PASSED }
         pullRequests.find = { task: Task -> opened[task.id.value] }

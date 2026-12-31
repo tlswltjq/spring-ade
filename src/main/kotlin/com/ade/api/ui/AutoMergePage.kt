@@ -11,8 +11,9 @@ import com.ade.domain.AutoMergeStatus
 import com.ade.domain.GitHubSite
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeOutlook
-import com.ade.domain.OutsideReview
+import com.ade.domain.MergeScope
 import com.ade.domain.ProjectSetup
+import com.ade.domain.ReviewMode
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.Task
 import com.ade.domain.TaskKind
@@ -20,26 +21,25 @@ import com.ade.domain.TaskKind
 // 프로젝트의 자동 병합에 보여 줄 것.
 class AutoMergePage(
     val head: ProjectHead,
-    val enabled: Boolean,
     val badge: Badge,
     val status: String,
     // 지금 규칙의 요약.
     val limits: String,
     // 서버가 멈춘 이유.
     val halted: String?,
-    // 켜 둔 동안 살펴본 PR을 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
+    // 리뷰를 맡긴 동안 살펴본 PR을 얼마나 스스로 병합했는지. 아직 병합된 것이 없으면 없다.
     val counts: String?,
-    // ADE의 작업이 열지 않은 PR을 어디까지 맡는지.
-    val outsideStatus: String,
-    val outsideChoices: List<Choice>,
+    // PR을 어디까지 맡는지.
+    val mode: String,
+    val modes: List<Choice>,
     // 정해 둔 최종 결정권자. 정하지 않았으면 비어 있고, 그때 부르는 사람이 defaultDecisionMaker다.
     val decisionMaker: String,
     val defaultDecisionMaker: String,
-    // 켜면 규칙을 따를 열린 PR. 없거나 이미 따르고 있으면 없다.
+    // 판정하고 병합으로 바꾸면 규칙을 따를 열린 PR. 없거나 이미 따르고 있으면 없다.
     val preview: AutoMergePreview?,
     val held: List<AutoMergeRow>,
     val merged: List<AutoMergeRow>,
-    // 켤 수 없으면 그 이유.
+    // 리뷰를 맡을 수 없으면 그 이유.
     val obstacle: String?,
     val version: Int,
     val form: AutoMergeForm,
@@ -47,6 +47,8 @@ class AutoMergePage(
     val unsaved: Boolean,
     // 어떤 PR을 병합할지.
     val targets: List<Choice>,
+    // 어디까지 승인 없이 병합할지.
+    val scopes: List<Choice>,
     val reviewers: List<Choice>,
     val methods: List<Choice>,
     // 설정으로 뺄 수 없는 것.
@@ -61,22 +63,13 @@ class AutoMergePage(
             val reviewers: List<String> = setup.reviewAgents.filter { it != author }
             return AutoMergePage(
                 head = ProjectHead.of(setup.project, ProjectSection.AUTO_MERGE, site),
-                enabled = policy.enabled,
-                badge = if (policy.haltedReason != null) Badge("멈춤", "critical") else if (policy.enabled) Badge("켜짐", "good") else Badge("꺼짐", "plain"),
-                status = when {
-                    !policy.enabled -> "꺼져 있습니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 생성한 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." else "모든 PR을 직접 병합합니다."}${if (policy.goalOnly) " 켜면 목표로 생성한 PR만 자동 병합합니다." else ""}"
-                    policy.goalOnly -> "켜져 있습니다. 목표로 생성한 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 자동 병합합니다. ${if (policy.outside == OutsideReview.MERGE) "ADE가 생성한 다른 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." else "다른 PR은 직접 병합합니다."}"
-                    else -> "켜져 있습니다. 규칙을 충족한 PR은 ${policy.reviewer} 에이전트가 리뷰한 뒤 자동 병합합니다."
-                },
+                badge = if (policy.haltedReason != null) Badge("병합 멈춤", "critical") else Badge(labelOf(policy.mode), if (policy.mode == ReviewMode.OFF) "plain" else "good"),
+                status = describe(policy, policy.decisionMaker ?: defaultDecisionMaker),
                 limits = "파일 ${policy.maxFiles}개나 ${policy.maxLines}줄을 넘으면 심층 리뷰를 추가로 진행합니다. 보호 경로의 파일을 변경하면 직접 확인을 요청합니다.",
                 halted = policy.haltedReason,
                 counts = describe(results.counts),
-                outsideStatus = when (policy.outside) {
-                    OutsideReview.OFF -> "맡지 않습니다. 사람이나 다른 AI가 생성한 PR은 확인하지 않습니다."
-                    OutsideReview.REVIEW -> "사람이나 다른 AI가 생성한 PR을 ${policy.reviewer} 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다. 병합은 직접 진행해야 합니다."
-                    OutsideReview.MERGE -> "사람이나 다른 AI가 생성한 PR을 ${policy.reviewer} 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다. 기준을 충족하면 ADE가 병합하고, 결정이 필요한 사항은 최종 결정권자(${policy.decisionMaker ?: defaultDecisionMaker})에게 PR에서 확인을 요청합니다."
-                },
-                outsideChoices = OutsideReview.entries.map { Choice(it.name, labelOf(it), it == policy.outside) },
+                mode = policy.mode.name,
+                modes = ReviewMode.entries.map { Choice(it.name, labelOf(it), it == policy.mode) },
                 decisionMaker = policy.decisionMaker.orEmpty(),
                 defaultDecisionMaker = defaultDecisionMaker,
                 // 켤 수 없으면 켠 뒤의 일을 말하지 않는다.
@@ -84,16 +77,32 @@ class AutoMergePage(
                 // 위의 표에 본 결과가 있으면, 켜 두었을 때 적은 옛 이유를 또 보이지 않는다. 리뷰한 글은 여기에만 있어 남긴다.
                 held = results.held.filter { record -> author !in setup.taskAgents || record.report != null || forecasts.none { it.task.id == record.task.id && it.outlook != MergeOutlook.UNKNOWN } }.map { AutoMergeRow.of(it, site, times) },
                 merged = results.merged.map { AutoMergeRow.of(it, site, times) },
-                obstacle = if (author !in setup.taskAgents) "코드를 고칠 수 있는 에이전트를 프로젝트의 작업 에이전트로 정해야 켤 수 있습니다." else null,
+                obstacle = if (author !in setup.taskAgents) "코드를 고칠 수 있는 에이전트를 프로젝트의 작업 에이전트로 정해야 PR을 리뷰할 수 있습니다." else null,
                 version = policy.version,
                 form = shown,
                 unsaved = form != null,
                 targets = listOf(true to "목표로 생성한 PR만", false to "모든 PR").map { (goalOnly, label) -> Choice("$goalOnly", label, goalOnly == (shown.goalOnly ?: policy.goalOnly)) },
+                scopes = MergeScope.entries.map { Choice(it.name, labelOf(it), it.name == (shown.scope ?: policy.scope.name)) },
                 reviewers = listOf(Choice("", "자동", shown.reviewer.isEmpty())) + (reviewers + shown.reviewer).filter { it.isNotEmpty() }.distinct().map { Choice(it, it, it == shown.reviewer) },
                 methods = MergeMethod.entries.map { Choice(it.name, labelOf(it), it.name == shown.method) },
                 alwaysProtected = AutoMergeRules.ALWAYS_PROTECTED.joinToString(),
-                missingPaths = policy.missingPaths.takeIf { it.isNotEmpty() && (policy.enabled || policy.outside == OutsideReview.MERGE) }?.joinToString(),
+                missingPaths = policy.missingPaths.takeIf { it.isNotEmpty() && policy.mode == ReviewMode.MERGE }?.joinToString(),
             )
+        }
+
+        private fun describe(policy: AutoMergePolicy, decisionMaker: String): String {
+            val review = "ADE가 생성한 PR과 외부 PR을 ${policy.reviewer} 에이전트가 리뷰하고, 판정 결과와 이유를 PR에 댓글로 남깁니다."
+            return when (policy.mode) {
+                ReviewMode.OFF -> "PR을 리뷰하지 않습니다. 모든 PR을 직접 검토하고 병합합니다."
+                ReviewMode.REVIEW -> "$review 병합은 직접 진행해야 합니다."
+                ReviewMode.MERGE -> "$review ${if (policy.goalOnly) "목표로 생성한 PR이 아니면 판정만 합니다. 목표로 생성한 PR 중 " else ""}${describe(policy.scope)}" +
+                    if (policy.goalOnly) "" else " 외부 PR에서 결정이 필요한 사항은 최종 결정권자($decisionMaker)에게 PR에서 확인을 요청합니다."
+            }
+        }
+
+        private fun describe(scope: MergeScope): String = when (scope) {
+            MergeScope.DOCUMENTS -> "문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다."
+            MergeScope.SMALL_CHANGES -> "규칙을 충족한 T1, T2 PR은 자동 병합하고, 나머지는 승인을 요청합니다."
         }
 
         private fun describe(counts: AutoMergeCounts): String? = with(counts) {
@@ -104,10 +113,15 @@ class AutoMergePage(
             ).joinToString(" ").ifEmpty { null }
         }
 
-        private fun labelOf(outside: OutsideReview): String = when (outside) {
-            OutsideReview.OFF -> "맡지 않음"
-            OutsideReview.REVIEW -> "판정만"
-            OutsideReview.MERGE -> "판정하고 병합"
+        private fun labelOf(mode: ReviewMode): String = when (mode) {
+            ReviewMode.OFF -> "리뷰하지 않음"
+            ReviewMode.REVIEW -> "판정만"
+            ReviewMode.MERGE -> "판정하고 병합"
+        }
+
+        private fun labelOf(scope: MergeScope): String = when (scope) {
+            MergeScope.DOCUMENTS -> "문서만"
+            MergeScope.SMALL_CHANGES -> "T1, T2까지"
         }
 
         private fun labelOf(method: MergeMethod): String = when (method) {
@@ -126,10 +140,11 @@ class AutoMergePreview(
         fun of(forecasts: List<AutoMergeForecast>, policy: AutoMergePolicy, site: GitHubSite): AutoMergePreview {
             val counts: String = MergeOutlook.entries.map { outlook -> outlook to forecasts.count { it.outlook == outlook } }.filter { it.second > 0 }.joinToString(", ") { (outlook, count) -> "${outlook.label} $count" }
             val branches: String = forecasts.map { it.task.baseBranch }.distinct().joinToString()
-            // 켜져 있는데 따르지 않는 PR이 있으면 목표로 연 PR만 병합하는 것이다.
-            val change: String = if (policy.enabled) "규칙의 '병합할 PR'을 '모든 PR'로 바꾸면" else "켜면"
+            // 병합까지 맡겼는데 따르지 않는 PR이 있으면 목표로 연 PR만 병합하는 것이다.
+            val isMerging: Boolean = policy.mode == ReviewMode.MERGE
+            val change: String = if (isMerging) "규칙의 '병합할 PR'을 '모든 PR'로 바꾸면" else "'판정하고 병합'으로 바꾸면"
             return AutoMergePreview(
-                summary = "$change ADE가 ${branches}에 ${if (!policy.enabled && policy.goalOnly) "목표로 " else ""}연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 5분 안에 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
+                summary = "$change ADE가 ${branches}에 ${if (!isMerging && policy.goalOnly) "목표로 " else ""}연 PR ${forecasts.size}개가 바로 이 규칙을 따릅니다($counts). 5분 안에 본 것이라 병합 후보도 CI나 리뷰에서 멈출 수 있습니다.",
                 rows = forecasts.sortedBy { it.outlook }.map { AutoMergePreviewRow.of(it, site) },
             )
         }
@@ -199,9 +214,9 @@ class AutoMergeRow(
 
 // 화면에 적은 규칙. 거절됐을 때 그대로 다시 보여 주려고 적은 글을 그대로 둔다.
 class AutoMergeForm(
-    val enabled: Boolean,
     // 이 칸이 없던 화면에서 보냈으면 없다. 지금의 값을 지킨다.
     val goalOnly: Boolean?,
+    val scope: String?,
     val reviewer: String,
     val method: String,
     val maxFiles: String,
@@ -209,20 +224,22 @@ class AutoMergeForm(
     // 한 줄에 하나.
     val protectedPaths: String,
 ) {
-    fun toPolicy(version: Int): AutoMergePolicy {
+    // current는 지금의 규칙이다. 그 뒤에 바뀌었으면 version이 달라 저장하지 않는다(AutoMergeWriter).
+    fun toPolicy(version: Int, current: AutoMergePolicy): AutoMergePolicy {
         fun reject(reason: String): Nothing = throw SettingsRejectedException(reason)
         return AutoMergePolicy(
-            enabled, reviewer.ifEmpty { null },
+            current.mode, reviewer.ifEmpty { null },
             MergeMethod.entries.find { it.name == method } ?: reject("병합 방식을 고릅니다."),
             maxFiles.trim().toIntOrNull() ?: reject("최대 변경 파일 수는 숫자로 적습니다."),
             maxLines.trim().toIntOrNull() ?: reject("최대 변경 줄 수는 숫자로 적습니다."),
             protectedPaths.lines().map { it.trim() }.filter { it.isNotEmpty() },
             version,
-            goalOnly = goalOnly ?: false,
+            goalOnly = goalOnly ?: current.goalOnly,
+            scope = if (scope == null) current.scope else MergeScope.entries.find { it.name == scope } ?: reject("자동 병합 범위를 고릅니다."),
         )
     }
 
     companion object {
-        fun of(policy: AutoMergePolicy) = with(policy) { AutoMergeForm(enabled, goalOnly, reviewer.orEmpty(), method.name, "$maxFiles", "$maxLines", protectedPaths.joinToString("\n")) }
+        fun of(policy: AutoMergePolicy) = with(policy) { AutoMergeForm(goalOnly, scope.name, reviewer.orEmpty(), method.name, "$maxFiles", "$maxLines", protectedPaths.joinToString("\n")) }
     }
 }

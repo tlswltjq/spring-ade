@@ -59,12 +59,19 @@ class IssueTriage(
     val finishedAt: Instant? = null,
     val model: String? = null,
     val estimatedCostUsd: BigDecimal? = null,
+    // 닫혀서 넘어갔다가 다시 열려 분류하기로 한 때.
+    val revivedAt: Instant? = null,
 ) {
     // 사람이 확인하거나 답해야 진행할 수 있다.
     val needsPerson: Boolean get() = status == TriageStatus.FAILED || result?.decision?.needsPerson == true
 
+    // 닫힌 사이에 이슈의 내용이 바뀌었을 수 있어, 그 전에 정한 완료 조건은 뺀다.
+    fun dropStaleCriteria(asked: List<Inquiry>): List<Inquiry> =
+        asked.filterNot { TriageCommentWriter.asksCriteria(it) && it.answer != null && revivedAt?.isAfter(it.answer.answeredAt) == true }
+
     companion object {
         const val TURNED_OFF = "이슈 자동 처리를 꺼서 분류하지 않았습니다."
+        const val ARCHIVED = "답변을 기다리는 사이에 프로젝트를 보관했습니다."
     }
 }
 
@@ -81,7 +88,7 @@ enum class TriageStatus(val label: String) {
     SKIPPED("분류 안 함"),
 }
 
-class TriageResult(
+data class TriageResult(
     val kind: IssueLabel,
     val grade: MergeGrade,
     val decision: TriageDecision,
@@ -89,6 +96,12 @@ class TriageResult(
     val reason: String,
     // 중복이면 그 이슈의 번호.
     val duplicateOf: Int? = null,
+    // 사람이 답해야 할 때 고를 것. 첫 번째가 추천이다. 질문(Inquiry)에만 저장하므로, 저장한 분류를 읽으면 비어 있다.
+    val options: List<String> = emptyList(),
+    // 이슈에 사람이 쓰거나 승인한 완료 조건이 없는지. INTENT.md가 있는 저장소에서만 확인한다(CriteriaChecker).
+    val lacksCriteria: Boolean = false,
+    // 완료 조건이 없을 때 모델이 쓴 초안. 선택지처럼 저장하지 않는다.
+    val criteria: List<String> = emptyList(),
 ) {
     init {
         require(kind in IssueLabel.KINDS) { "이슈의 종류가 아니다: $kind" }
@@ -98,8 +111,11 @@ class TriageResult(
     companion object {
         const val REPORT_TITLE = "### 분류 결과:"
 
-        // 분류한 결과를 알리는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
-        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply
+        // 분류하다가 담당자에게 묻는 댓글에 적는 말.
+        const val QUESTION_NOTICE = "답변을 받으면 이슈를 다시 분류합니다."
+
+        // 분류한 결과를 알리거나 분류하다가 묻는 댓글인지. 서버가 단 댓글(Reply)에만 묻는다.
+        fun isReportedIn(reply: String): Boolean = "\n$REPORT_TITLE" in reply || QUESTION_NOTICE in reply
     }
 }
 
@@ -112,8 +128,11 @@ enum class TriageDecision(val label: String) {
     QUESTION("작업이 아닌 질문"),
     NEEDS_INFO("정보 부족"),
     NEEDS_DECISION("사람의 결정 필요"),
+
+    // 할 일은 분명하지만 완료 조건이 없는 T2 이슈다. 모델이 고르지 않고 CriteriaChecker가 정한다.
+    NEEDS_CRITERIA("완료 조건 확인 필요"),
     ;
 
     // 사람이 답하기 전에는 진행할 수 없다.
-    val needsPerson: Boolean get() = this == NEEDS_INFO || this == NEEDS_DECISION
+    val needsPerson: Boolean get() = this == NEEDS_INFO || this == NEEDS_DECISION || this == NEEDS_CRITERIA
 }

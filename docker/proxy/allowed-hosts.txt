@@ -1,6 +1,8 @@
 # 모델 API
 api.anthropic.com
 api.openai.com
+# ChatGPT 구독으로 실행하는 Codex가 부르는 곳. 로그인을 갱신하는 곳(auth.openai.com)은 넣지 않는다. 갱신은 서버가 따로 한다.
+chatgpt.com
 # Gradle 배포. services.gradle.org가 GitHub의 release 파일로 넘긴다.
 services.gradle.org
 downloads.gradle.org

@@ -14,7 +14,7 @@ class DecisionMakers(
     fun find(id: ProjectId, repository: RepositoryRef, policy: AutoMergePolicy): String = policy.decisionMaker ?: findDefault(id, repository)
 
     // PR에서 부르는 결정권자. 판정만 하면 부르지 않는다. 그때는 운영자의 말만 따른다.
-    fun findCalled(id: ProjectId, repository: RepositoryRef, policy: AutoMergePolicy): String? = if (policy.outside == OutsideReview.MERGE) find(id, repository, policy) else null
+    fun findCalled(id: ProjectId, repository: RepositoryRef, policy: AutoMergePolicy): String? = if (policy.modeOutsideGoal == ReviewMode.MERGE) find(id, repository, policy) else null
 
     // 사람이 정할 것을 PR에 쓴 말로 정할 수 있는 사람인지. ADE를 운영하는 사람과, 부르는 결정권자다.
     fun mayDecide(author: IssueAuthor, called: String?): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(called, ignoreCase = true))
@@ -25,4 +25,7 @@ class DecisionMakers(
         val members: List<String> = projectRepository.findMembers(id)
         return members.find { it.equals(owner, ignoreCase = true) } ?: members.firstOrNull() ?: owner
     }
+
+    // 이 프로젝트를 쓰는 사람인지. 아니면 PR에서 일을 시킬 수 없다(RequestPolicy). 규칙에 다른 사람을 정해 두었으면 그럴 수 있다.
+    fun isMember(id: ProjectId, login: String): Boolean = projectRepository.findMembers(id).any { it.equals(login, ignoreCase = true) }
 }

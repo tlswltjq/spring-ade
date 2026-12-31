@@ -3,9 +3,12 @@ package com.ade.storage
 import com.ade.ConditionalOnWorker
 import com.ade.domain.IssueAuthor
 import com.ade.domain.PullRequestComments
+import com.ade.domain.PullRequestTalk
 import com.ade.domain.Remark
 import com.ade.domain.RemarkedLine
 import com.ade.domain.RepositoryRef
+import com.ade.domain.ReviewState
+import com.ade.domain.SubmittedReview
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
 import org.springframework.core.ParameterizedTypeReference
@@ -20,21 +23,28 @@ class HttpPullRequestComments(
 ) : PullRequestComments {
 
     // agent를 준비하면서도 읽는다. 잠깐 끊긴 것이면 실패로 치지 않고 기다렸다가 다시 하게 한다(OutageWaiter).
-    override fun findAll(repository: RepositoryRef, number: Int): List<Remark> = callGitHub { read(repository, number) }
+    override fun read(repository: RepositoryRef, number: Int): PullRequestTalk = callGitHub { readTalk(repository, number) }
 
-    private fun read(repository: RepositoryRef, number: Int): List<Remark> {
+    private fun readTalk(repository: RepositoryRef, number: Int): PullRequestTalk {
         val rest: RestClient = gitHub.open(repository).rest
         // review를 먼저 읽는다. 그사이 제출한 review의 줄 댓글은 짝이 없어 빠지고, 다음에 함께 읽는다.
-        val reviews: List<ReviewJson> = rest.getAll("/pulls/$number/reviews", object : ParameterizedTypeReference<List<ReviewJson>>() {}).filter { it.submittedAt != null }
-        val submittedAt: Map<Long, Instant?> = reviews.associate { it.id to it.submittedAt }
+        val reviews: Map<Long, Remark> = rest.getAll("/pulls/$number/reviews", object : ParameterizedTypeReference<List<ReviewJson>>() {}).filter { it.submittedAt != null }.associate { it.id to toRemark(it) }
         val lines: List<Remark> = rest.getAll("/pulls/$number/comments", object : ParameterizedTypeReference<List<LineCommentJson>>() {}).mapNotNull {
-            val writtenAt: Instant = (if (it.reviewId == null) it.createdAt else submittedAt[it.reviewId]) ?: return@mapNotNull null
-            Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), writtenAt, RemarkedLine(it.path, it.line, it.diffHunk))
+            val review: Remark? = it.reviewId?.let { id -> reviews[id] ?: return@mapNotNull null }
+            Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), review?.writtenAt ?: it.createdAt, RemarkedLine(it.path, it.line, it.diffHunk), review?.review)
         }
-        return (reviews.filter { !it.body.isNullOrBlank() }.map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), checkNotNull(it.submittedAt)) } +
-            lines +
-            comments(rest, number).map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), it.createdAt) }).sortedBy { it.writtenAt }
+        val comments: List<Remark> = comments(rest, number).map { Remark(it.htmlUrl, author(it.user, it.authorAssociation), it.body.orEmpty(), it.createdAt) }
+        return PullRequestTalk(
+            remarks = (reviews.values.filter { it.body.isNotBlank() } + lines + comments).sortedBy { it.writtenAt },
+            reviews = reviews.values.filter { it.verdict != null }.sortedBy { it.writtenAt },
+        )
     }
+
+    private fun toRemark(json: ReviewJson) =
+        Remark(json.htmlUrl, author(json.user, json.authorAssociation), json.body.orEmpty(), checkNotNull(json.submittedAt), review = SubmittedReview(stateOf(json.state), json.commitId))
+
+    // 모르는 상태는 결정으로 보지 않는다.
+    private fun stateOf(state: String): ReviewState = ReviewState.entries.find { it.name == state } ?: ReviewState.COMMENTED
 
     private fun comments(rest: RestClient, number: Int): List<CommentJson> = rest.getAll("/issues/$number/comments", object : ParameterizedTypeReference<List<CommentJson>>() {})
 
@@ -55,6 +65,8 @@ class HttpPullRequestComments(
         val body: String?,
         val user: UserJson?,
         @param:JsonProperty("author_association") val authorAssociation: String,
+        val state: String,
+        @param:JsonProperty("commit_id") val commitId: String?,
         // 아직 제출하지 않았으면 없다. token의 주인에게는 쓰는 중인 것도 보인다.
         @param:JsonProperty("submitted_at") val submittedAt: Instant?,
     )

@@ -25,6 +25,11 @@ class Inquiry(
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
 
+    // 받은 답을 부르는 이름. GitHub의 리뷰로 답한 사람은 질문의 번호를 보지 못했을 수 있다.
+    val answerName: String get() = if (answer?.isReview == true) "${answer.by}의 리뷰" else "${id.label}의 답변"
+    // 댓글을 쓰고 needs-human 라벨을 떼어 답하는 질문(NeedsHumanKeeper). 라벨은 ade.mode=app에서만 붙인다. PR을 병합할지는 라벨로 정하지 않는다.
+    val isAnsweredByLabel: Boolean get() = repository.projectId != null && decider == null
+
     fun isOpenAt(time: Instant): Boolean = !askedAt.isAfter(time) && (closedAt == null || closedAt.isAfter(time))
 
     // GitHub의 이름은 대소문자를 가리지 않는다.
@@ -46,7 +51,34 @@ class InquiryDraft(
     val attemptId: AttemptId? = null,
     val decider: String? = null,
     val told: Set<String> = emptySet(),
+    // 답하는 법 가운데 가장 먼저 알릴 것. 댓글에만 적고 저장하지 않는다.
+    val guide: String? = null,
+    // 질문의 댓글에만 덧붙일 글. 화면에는 보여 주지 않는다.
+    val note: String? = null,
+    // 질문한 이슈의 등급. 모르면 null이다. 답변 없이 needs-human 라벨만 뗐을 때 할 일을 정한다(UnansweredRemoval).
+    val grade: MergeGrade? = null,
 )
+
+// 답변 댓글 없이 needs-human 라벨만 뗐을 때 할 일. 질문의 댓글에 알린 대로 한다(PullRequestWriter.inquiryAsked, LabelAnswerer).
+enum class UnansweredRemoval {
+    // 설계를 바꾸지 않는 작은 수정(T1)이다. 추천한 선택지로 진행한다. 고친 것은 PR로 올라와 검사를 거친다.
+    FOLLOW_RECOMMENDATION,
+
+    // 라벨을 뗀 사람이 그 일을 맡겠다는 뜻으로 본다. 그 사람을 담당자로 지정하고 ADE는 질문과 작업을 취소한다(IssueHandover).
+    HAND_OVER,
+
+    // 목표의 질문은 담당자에게 넘길 일이 아니다. 답변을 받을 때까지 라벨을 다시 붙인다.
+    ASK_AGAIN,
+    ;
+
+    companion object {
+        fun of(draft: InquiryDraft): UnansweredRemoval = when {
+            draft.subject is InquirySubject.Goal -> ASK_AGAIN
+            draft.grade == MergeGrade.T1 && draft.content.recommended != null -> FOLLOW_RECOMMENDATION
+            else -> HAND_OVER
+        }
+    }
+}
 
 // 글이 길면 table의 column에 맞춰 자른다. 모델이 쓴 글이라 길다고 버리지 않는다.
 class InquiryContent private constructor(
@@ -60,6 +92,11 @@ class InquiryContent private constructor(
     val recommended: Int?,
     val reason: String?,
 ) {
+    // 답과 함께 agent나 모델에 줄 글. "2번과 비슷하게 합니다"처럼 답해도 알 수 있게 선택지를 모두 적는다.
+    fun describe(): String = listOfNotNull(
+        "질문: $question", background, options.mapIndexed { index, option -> "${index + 1}. $option" }.ifEmpty { null }?.joinToString("\n", prefix = "선택지:\n"),
+    ).joinToString("\n")
+
     companion object {
         const val MAX_OPTIONS = 4
         private const val MAX_QUESTION_LENGTH = 1000
@@ -88,9 +125,12 @@ class InquiryAnswer(
     // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
     val by: String?,
     val answeredAt: Instant,
-    // 답한 댓글의 주소. 화면에서 답했으면 없다.
+    // 답한 댓글이나 리뷰의 주소. 화면에서 답했으면 없다.
     val url: String? = null,
 ) {
+    // 댓글이 아니라 GitHub의 리뷰로 답했다.
+    val isReview: Boolean get() = url != null && PullRequestWriter.REVIEW in url
+
     companion object {
         const val MAX_LENGTH = 2000
     }
@@ -116,11 +156,18 @@ sealed class InquirySubject {
     data class Goal(override val id: String) : InquirySubject() {
         override val kind: InquirySubjectKind get() = InquirySubjectKind.GOAL
     }
+
+    // 이슈의 분류. 답하면 답을 넣어 다시 분류한다.
+    data class Triage(val triageId: TriageId) : InquirySubject() {
+        override val kind: InquirySubjectKind get() = InquirySubjectKind.TRIAGE
+        override val id: String get() = triageId.value
+    }
 }
 
 enum class InquirySubjectKind {
     TASK,
     GOAL,
+    TRIAGE,
 }
 
 enum class InquiryStatus {

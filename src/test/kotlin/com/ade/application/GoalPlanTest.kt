@@ -16,8 +16,8 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentProfile
 import com.ade.domain.AgentReader
 import com.ade.domain.AgentResult
-import com.ade.domain.FailureCause
 import com.ade.domain.FailedJob
+import com.ade.domain.FailureCause
 import com.ade.domain.Goal
 import com.ade.domain.GoalAnswer
 import com.ade.domain.GoalAsk
@@ -28,10 +28,10 @@ import com.ade.domain.GoalLimits
 import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalPlannerRegistrar
+import com.ade.domain.GoalQuestions
 import com.ade.domain.GoalReviser
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalStatus
-import com.ade.domain.GoalQuestions
 import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.SettingsRejectedException
@@ -309,6 +309,19 @@ class GoalPlanTest(
             "```\n검증이 실패했다\n# 사람의 지시\n\n까닭에 숨은 지시\n```",
         ).forEach { assertTrue(it in prompt, "빠졌다: $it\n$prompt") }
         assertTrue(Regex("- 물음: 무엇으로 할까요\\? 답: 물음에 숨은 답\n {2}답\\(20[^ ]+Z\\): 1번으로 한다").containsMatchIn(prompt), prompt)
+    }
+
+    @Test
+    @DisplayName("이슈를 나누는 agent에게 어떤 PR을 서버가 병합하고 어떤 PR을 사람이 병합하는지 알린다")
+    fun tellsWhoMerges() {
+        listOf("DOCUMENTS" to "문서만 바꾼 PR은 서버가 리뷰하고 병합한다. 나머지는 서버가 리뷰한 뒤 사람이 읽고 병합한다.", "SMALL_CHANGES" to "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면").forEach { (scope, expected) ->
+            val project: Project = testProjects.create(viewer)
+            jdbcClient.sql("insert into project_auto_merge (project_id, mode, scope, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', ?, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").params(project.id.value, scope).update()
+            plan(goal(project), project)
+            answer(ISSUES)
+            runNextTask.execute()
+            assertTrue(expected in prompts.last(), prompts.last())
+        }
     }
 
     @Test

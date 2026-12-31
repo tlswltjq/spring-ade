@@ -85,7 +85,7 @@ class TaskDeliverer(
     }
 
     private fun pushFix(task: Task, fix: TaskFix): String? {
-        fixGuard.requireOpen(task)
+        fixGuard.requireOpen(task, fix)
         return workspaceManager.push(task, pullRequestWriter.fixMessage(taskReader.readHistory(task.id), fix, merged = workspaceManager.findConflict(task) != null), fix)
     }
 

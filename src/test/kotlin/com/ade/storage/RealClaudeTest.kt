@@ -186,7 +186,7 @@ class RealClaudeTest(
 
     // 가짜 API로 연결하게 한다. 그 밖은 서버가 띄우는 것과 같다.
     private val launcher = object : AgentLauncher {
-        override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+        override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>, startupFiles: StartupFiles?): RunningAgent =
             containers.start(owner, workspace, runtime, command, environment + mapOf("ANTHROPIC_BASE_URL" to "http://$name:8000", "NO_PROXY" to name, "no_proxy" to name))
     }
 

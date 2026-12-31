@@ -29,6 +29,6 @@ enum class RepositoryDuty {
     // 이슈의 댓글로 시작한 분석을 맡는다.
     ANALYSIS,
 
-    // 켜 둔 자동 병합이 병합하기 전에 리뷰를 맡긴다.
+    // 프로젝트의 PR을 리뷰한다.
     MERGE_REVIEW,
 }

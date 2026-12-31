@@ -11,6 +11,8 @@ class Remark(
     val writtenAt: Instant,
     // 줄에 단 댓글에만 있다.
     val line: RemarkedLine? = null,
+    // GitHub의 리뷰를 제출하며 쓴 글과, 그 리뷰에서 줄에 단 댓글에만 있다.
+    val review: SubmittedReview? = null,
 ) {
     // 서버에 시킨 것. "/ade"로 시작한다.
     val isRequest: Boolean = isRequest(body)
@@ -53,6 +55,9 @@ class Remark(
     // 그때나 그전에 쓴 것인지. 때가 없으면 아니다.
     fun isBefore(time: Instant?): Boolean = time != null && !writtenAt.isAfter(time)
 
+    // Approve나 Request changes로 결정한 리뷰 자체. 그 리뷰에서 줄에 단 댓글은 아니다. 취소했으면 DISMISSED다.
+    val verdict: ReviewState? = review?.state?.takeIf { line == null && it != ReviewState.COMMENTED }
+
     // 서버가 단 것. 서버의 token은 대개 사람의 것이라 글쓴이로는 구분하지 못한다.
     val isFromServer: Boolean = Reply.MARK in body
 
@@ -70,6 +75,24 @@ class Remark(
     }
 }
 
+// GitHub에서 제출한 리뷰.
+class SubmittedReview(
+    val state: ReviewState,
+    // 리뷰한 commit. 지워졌으면 없다.
+    val commit: String?,
+)
+
+enum class ReviewState {
+    APPROVED,
+    CHANGES_REQUESTED,
+
+    // 의견만 남겼다. 결정으로 보지 않는다.
+    COMMENTED,
+
+    // Approve나 Request changes를 나중에 취소했다. 어느 쪽이었는지는 GitHub가 알려 주지 않는다.
+    DISMISSED,
+}
+
 class RemarkedLine(
     val path: String,
     // 그 뒤의 commit에서 사라진 줄이면 없다.
@@ -78,8 +101,21 @@ class RemarkedLine(
     val diff: String,
 )
 
-// PR에 쓴 글. 호출은 storage의 구현이 한다. 테스트에서는 가짜 구현을 쓴다.
+// PR에서 오간 것.
+class PullRequestTalk(
+    // PR에 쓴 글 모두. 쓴 차례대로다.
+    val remarks: List<Remark>,
+    // Approve나 Request changes로 결정한 리뷰와, 그것을 취소한 것. 제출한 차례대로다. 글 없이 제출한 것도 있다. 글이 있으면 remarks에도 있다.
+    val reviews: List<Remark> = emptyList(),
+) {
+    // 사람마다 지금 유효한 결정. GitHub처럼 마지막 것만 친다. 의견만 남긴 리뷰는 앞의 결정을 바꾸지 않는다.
+    val verdicts: List<Remark> = reviews.groupBy { it.author.login.lowercase() }.map { it.value.last() }.sortedBy { it.writtenAt }
+}
+
+// PR에 쓴 글과 리뷰. 호출은 storage의 구현이 한다. 테스트에서는 가짜 구현을 쓴다.
 interface PullRequestComments {
-    // PR에 쓴 글 모두. 아직 제출하지 않은 review는 뺀다. 쓴 차례대로다.
-    fun findAll(repository: RepositoryRef, number: Int): List<Remark>
+    // 아직 제출하지 않은 review는 뺀다.
+    fun read(repository: RepositoryRef, number: Int): PullRequestTalk
+
+    fun findAll(repository: RepositoryRef, number: Int): List<Remark> = read(repository, number).remarks
 }

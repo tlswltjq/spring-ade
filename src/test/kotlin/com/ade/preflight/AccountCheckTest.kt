@@ -2,12 +2,16 @@ package com.ade.preflight
 
 import com.ade.AdeProperties
 import com.ade.domain.ResourceType
+import com.ade.storage.CodexLogins
 import com.ade.storage.CommandLine
+import com.ade.storage.testCodexToken
+import com.ade.storage.writeTestCodexLogin
 import com.sun.net.httpserver.HttpServer
 import java.math.BigDecimal
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -211,10 +215,37 @@ class AccountCheckTest(
         assertEquals(emptyList<String>(), requests)
     }
 
+    @Test
+    @DisplayName("ChatGPT 구독은 서버에서 로그인한 파일이 있는지만 본다. 요청을 보내지 않고 갱신하지도 않는다")
+    fun checksCodexLogin() {
+        val directory: Path = temp.resolve("codex-login")
+        val file: Path = directory.resolve("auth.json")
+        fun found(): List<String> = resources(listOf(AdeProperties.Resource("chatgpt", ResourceType.CODEX_SUBSCRIPTION, loginDirectory = directory))).map { "${it.level} ${it.message}" }
+
+        assertEquals(listOf("FAIL chatgpt: ChatGPT 로그인이 없습니다. ${CodexLogins.LOGIN_AGAIN}"), found())
+
+        writeTestCodexLogin(directory, testCodexToken(Instant.parse("2027-01-12T03:04:00Z")))
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
+        assertEquals(listOf("OK chatgpt: ChatGPT 로그인이 있습니다(접근 token 만료 2027-01-12 03:04, 실행할 때 갱신). 실제로 되는지는 여기서 확인하지 않습니다."), found())
+
+        // 만료된 것은 실행할 때 갱신한다. 다른 사용자가 읽을 수 있으면 알린다.
+        val before: String = Files.readString(writeTestCodexLogin(directory, testCodexToken(Instant.parse("2027-01-09T00:00:00Z"))))
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
+        assertEquals(
+            listOf(
+                "WARN chatgpt: ChatGPT 로그인의 접근 token이 2027-01-09 00:00에 만료됐습니다. 실행할 때 갱신합니다.",
+                "WARN chatgpt: token이 든 $file 파일을 이 컴퓨터의 다른 사용자도 읽을 수 있습니다.",
+            ),
+            found(),
+        )
+        assertEquals(before, Files.readString(file))
+        assertEquals(emptyList<String>(), requests)
+    }
+
     private fun resource(name: String, type: ResourceType, credential: String) = AdeProperties.Resource(name, type, credential, budgetUsd = BigDecimal.ONE)
 
     private fun resources(resources: List<AdeProperties.Resource>): List<Finding> =
-        ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), openAiUrl = url).run()
+        ResourceCheck(Settings(MockEnvironment(), AdeProperties(resources = resources, anthropic = AdeProperties.Anthropic(url))), openAiUrl = url, clock = clock).run()
 
     private fun gitHub(token: String = "github_pat_1", baseBranch: String = "main", checks: List<AdeProperties.Check> = emptyList(), gitUrl: String = temp.resolve("remote").toUri().toString().trimEnd('/')): List<String> {
         val properties = AdeProperties(

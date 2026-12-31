@@ -76,6 +76,29 @@ class TaskApiTest(
     }
 
     @Test
+    @DisplayName("인계 조회는 작업을 바꾸지 않고 현재 차례를 알려 준다. 지시와 실행 기록의 본문은 싣지 않는다")
+    fun readsHandoff() {
+        val id = json.readTree(post("""{"repo":"octo/sample","issue":535,"instruction":"private-instruction"}""").body())["id"].asString()
+        val before = get("/tasks/$id").body()
+        val handoff = handoff(id)
+        assertEquals(id, handoff["id"].asString())
+        assertEquals("ade/task-$id", handoff["branch"].asString())
+        assertEquals(535, handoff["issue"].asInt())
+        assertEquals("QUEUE", handoff["turn"].asString())
+        assertEquals("ADE", handoff["mover"].asString())
+        assertTrue(handoff["headCommit"].isNull && handoff["lastAttempt"].isNull)
+        assertTrue(!handoff.has("instruction") && !handoff.toString().contains("private-instruction"))
+        assertEquals(before, get("/tasks/$id").body())
+        assertProblem(get("/tasks/tsk_none/handoff"), 404, "ADE-003")
+    }
+
+    private fun handoff(id: String): JsonNode {
+        val response = get("/tasks/$id/handoff")
+        assertEquals(200, response.statusCode())
+        return json.readTree(response.body())
+    }
+
+    @Test
     @DisplayName("조회하면 시도를 번호 순서로 돌려준다. 시도마다 모델별 token과 한도가 있고, 모르는 값은 null이다")
     fun returnsAttempts() {
         val id: String = json.readTree(post("""{"repo":"octo/sample","issue":1}""").body()).get("id").asString()
@@ -101,6 +124,10 @@ class TaskApiTest(
         jdbcClient.sql("insert into task_attempt_check values ('att_2', 0, 'auth', 'make a', 'PASSED', null), ('att_2', 1, 'auth', 'make b', 'FAILED', 'exit 1')").update()
 
         val detail: JsonNode = json.readTree(get("/tasks/$id").body())
+        val last = handoff(id)["lastAttempt"]
+        assertEquals(2, last["number"].asInt())
+        assertEquals("RUNNING", last["status"].asString())
+        assertTrue(!last.has("sessionId") && !last.has("finalResponse"))
         // 도는 시도(att_2)의 것만 준다.
         assertTrue(detail.get("activity").isNull)
         jdbcClient.sql("insert into attempt_activity values ('att_1', 'READ', 'a.kt', 9, '2026-01-01 00:00:20'), ('att_2', 'COMMAND', './gradlew test', 3, '2026-01-01 00:01:30')").update()
@@ -150,9 +177,11 @@ class TaskApiTest(
         assertEquals("null", waiting(first))
         assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"CONCURRENCY","until":null}],"after":[],"stoppedBy":[],"restored":false,"disk":null}""", waiting(second))
 
+        assertEquals(waiting(second), handoff(second)["waiting"].toString())
         jdbcClient.sql("update task_attempt set status = 'SUCCEEDED', finished_at = utc_timestamp(6)").update()
         jdbcClient.sql("insert into task_attempt_quota select id, 'five_hour', 0.1, 0.95, 'allowed', '2100-01-01 05:00:00', resource_name, finished_at from task_attempt").update()
         assertEquals("""{"agentRegistered":true,"resources":[{"name":"claude-main","reason":"QUOTA","until":"2100-01-01T05:00:00Z"}],"after":[],"stoppedBy":[],"restored":false,"disk":null}""", waiting(second))
+        assertEquals(waiting(second), handoff(second)["waiting"].toString())
         // 앞의 작업은 agent가 이미 끝나 자원이 필요 없다.
         jdbcClient.sql("update task set status = 'QUEUED'").update()
         assertEquals("null", waiting(first))
@@ -176,6 +205,12 @@ class TaskApiTest(
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at, ended_at) values (?, 3, 'CLOSED', 0, utc_timestamp(6), utc_timestamp(6))").param(first).update()
         assertEquals("PR_OPENED CLOSED", waiting(id).get("after").single().let { "${it.get("status").asString()} ${it.get("pullRequestState").asString()}" })
         assertEquals(first, waiting(id).get("stoppedBy").single().get("id").asString())
+        assertEquals(first, handoff(id)["waiting"]["stoppedBy"].single()["id"].asString())
+        jdbcClient.sql("update pull_request set head_commit = 'abc123'").update()
+        val prior = handoff(first)
+        assertEquals(3, prior["pullRequest"].asInt())
+        assertEquals("CLOSED", prior["pullRequestState"].asString())
+        assertEquals("abc123", prior["headCommit"].asString())
         jdbcClient.sql("update pull_request set state = 'MERGED'").update()
         assertTrue(waiting(id).isNull)
 

@@ -65,7 +65,7 @@ class HttpIssueReader(
         )
     }
 
-    // 승인한 글로 하는 작업에는, 승인한 뒤에 작성자가 바꿀 수 있는 글을 넣지 않는다. 작성자의 댓글과, 이슈를 읽고 모델이 이유를 적은 분류 결과다.
+    // 승인한 글로 하는 작업에는, 승인한 뒤에 작성자가 바꿀 수 있는 글을 넣지 않는다. 작성자의 댓글과, 이슈를 읽고 모델이 이유를 적은 분류 결과와 질문이다. 담당자가 정한 답은 따로 달려 남는다.
     private fun mayFollow(comment: IssueComment, writer: IssueAuthor): Boolean = when {
         comment.author.isServer -> !TriageResult.isReportedIn(comment.body)
         else -> comment.author.login != writer.login

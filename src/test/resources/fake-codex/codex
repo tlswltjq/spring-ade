@@ -4,7 +4,12 @@
 set -u
 
 [ "$#" -eq 1 ] && [ "$1" = app-server ] || { echo "error: unexpected argument '$*'" >&2; exit 2; }
-[ -n "${CODEX_API_KEY:-}" ] && [ -n "${ADE_ALLOWED_TOOLS:-}" ] || { echo "error: missing environment variable" >&2; exit 1; }
+# ChatGPT 구독으로 실행할 때는 key 대신 CODEX_HOME의 auth.json이 있다. 실제 CLI처럼 켜질 때 한 번 읽어 기억한다.
+login_file="${CODEX_HOME:-/nonexistent}/auth.json"
+login=""; [ ! -f "$login_file" ] || login="$(cat "$login_file")"
+[ -n "${CODEX_API_KEY:-}${login}" ] && [ -n "${ADE_ALLOWED_TOOLS:-}" ] || { echo "error: missing environment variable" >&2; exit 1; }
+# auth.json에서 값 하나를 꺼낸다.
+login_value() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" <<<"$login"; }
 
 # 요청을 하나 받는다. 기대한 것이 아니면 끝난다.
 receive() {
@@ -28,6 +33,9 @@ echo '{"id":1,"result":{"userAgent":"ade/0.180.0 (Ubuntu 26.4.0; x86_64) dumb (a
 receive initialized
 receive thread/start
 [[ "$line" == *'"model":"gpt-6.2-sol"'* ]] || { echo '{"id":2,"error":{"code":-32600,"message":"모르는 모델이다"}}'; cat > /dev/null; exit 0; }
+# provider를 chatgpt로 바꿨으면 로그인으로, 아니면 key로 부른다. 맞는 인증 정보가 없으면 실제 CLI는 turn에서 실패한다.
+if [[ "$line" == *'"modelProvider":"chatgpt"'* ]]; then credential="$(login_value access_token)"; else credential="${CODEX_API_KEY:-}"; fi
+[ -n "$credential" ] || { echo '{"id":2,"error":{"code":-32600,"message":"provider에 맞는 인증 정보가 없다"}}'; cat > /dev/null; exit 0; }
 echo '{"id":2,"result":{"thread":{"id":"thread_1"},"model":"gpt-6.2-sol"}}'
 receive turn/start
 prompt="$(sed 's/.*"type":"text","text":"\(.*\)"}\].*/\1/' <<<"$line")"
@@ -46,7 +54,28 @@ case "${scenario:-success}" in
     echo) message "$prompt"; end completed ;;
     # 쓴 token을 알려 주지 않고 끝났다.
     no-tokens) message "마쳤다"; end completed ;;
-    leak) message "key는 ${CODEX_API_KEY}다"; end completed ;;
+    leak) message "key는 ${credential}다"; end completed ;;
+    # 모델을 부르기 시작한 뒤에 로그인 파일이 남아 있는지와, 받은 갱신 token.
+    login) message "file=$([ -e "$login_file" ] && echo present || echo gone) refresh=[$(login_value refresh_token)] account=$(login_value account_id)"; end completed ;;
+    # 구독의 한도. 바뀐 것만 다시 온다. 기본 한도가 아닌 것은 이름이 다르다.
+    quota)
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":43,"windowDurationMins":300,"resetsAt":1900000000},"secondary":{"usedPercent":95,"windowDurationMins":10080,"resetsAt":1900500000},"credits":null}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":47,"windowDurationMins":300,"resetsAt":null},"secondary":null}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex_other","primary":{"usedPercent":5,"windowDurationMins":60,"resetsAt":1900000300},"secondary":{"usedPercent":1}}}}'
+        tokens 100 30 7 1; message "마쳤다"; end completed
+        ;;
+    # 범위를 벗어났거나 모양이 다른 값.
+    quota-odd)
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":123456789,"windowDurationMins":300,"resetsAt":99999999999999},"secondary":{"usedPercent":-5,"windowDurationMins":10080,"resetsAt":-1}}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex_'"$(printf 'x%.0s' $(seq 80))"'","primary":{"usedPercent":"many","windowDurationMins":1e30,"resetsAt":"soon"},"secondary":[1,2]}}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":"none"}}'
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":7,"primary":{"usedPercent":33.3333333333,"windowDurationMins":15}}}}'
+        tokens 100 30 7 1; message "마쳤다"; end completed
+        ;;
+    quota-limit)
+        echo '{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1900000000},"secondary":null}}}'
+        fail "You have hit your usage limit" '"usageLimitExceeded"'
+        ;;
     # 파일을 읽는 것도 명령이고, 무엇을 한 것인지 commandActions에 있다.
     uses-tools)
         hook exec-1 completed
@@ -67,6 +96,8 @@ case "${scenario:-success}" in
     limit) tokens 100 30 7 1; fail "You exceeded your current quota" '"usageLimitExceeded"' ;;
     too-many-requests) tokens 100 30 7 1; fail "too many requests" '{"responseTooManyFailedAttempts":{"httpStatusCode":429}}' ;;
     unauthorized) fail "Incorrect API key" '{"httpConnectionFailed":{"httpStatusCode":401}}' ;;
+    # 로그인 파일을 지운 뒤에 접근 token이 거절됐다. 다시 시도하지 않는다.
+    login-rejected) fail "Your access token could not be refreshed. Please sign in again." '"unauthorized"' ;;
     # 다시 시도하면서 알려 준다.
     wrong-key)
         notify error '"error":{"message":"Reconnecting... 1/10","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":429}},"additionalDetails":"slow down"},"willRetry":true'

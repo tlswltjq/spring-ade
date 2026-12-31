@@ -115,8 +115,10 @@ class AdeProperties(
     class Resource(
         val name: String,
         val type: ResourceType,
-        // 구독이면 `claude setup-token`이 만든 token, API key면 그 key. DB와 로그에 남기지 않는다.
-        val credential: String,
+        // 구독이면 `claude setup-token`이 만든 token, API key면 그 key. DB와 로그에 남기지 않는다. codex-subscription에는 적지 않는다.
+        val credential: String? = null,
+        // codex-subscription에만 적는다. 서버에서 `codex login`으로 로그인한 폴더다. 그 안의 auth.json은 Codex CLI가 쓰고 고친다.
+        val loginDirectory: Path? = null,
         val concurrency: Int = 1,
         // 쓰지 않는다. 앞의 버전에서 적어 둔 파일로도 서버가 뜨게 이름만 받는다(UnknownSettings).
         val lastDay: LocalDate? = null,

@@ -25,7 +25,7 @@ class MergeReviewPromptWriterTest {
     private val records: PullRequestRepository = mock(PullRequestRepository::class.java) {
         PullRequest(TaskId("tsk_1"), 12, PullRequestState.OPEN, HEAD, CiStatus.PASSED, conflicted = false, personCommits = 0, Instant.EPOCH, endedAt = null)
     }
-    private var policy: AutoMergePolicy = AutoMergePolicy.DEFAULT.copy(outside = OutsideReview.REVIEW)
+    private var policy: AutoMergePolicy = AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.REVIEW)
     private val policies: AutoMergeRepository = mock(AutoMergeRepository::class.java) { policy }
     private var change: ChangedFile = CHANGE
     private val projects: ProjectRepository = mock(ProjectRepository::class.java) { listOf("octo") }
@@ -65,7 +65,7 @@ class MergeReviewPromptWriterTest {
     fun asksInOwnPullRequest() {
         issue(1, "본문")
         pullRequests.files = { listOf(CHANGE) }
-        val prompt: String = writer.write(task(TaskKind.CHANGE, issue = 1), testAgent(), decisions = null)
+        val prompt: String = writer.write(task(TaskKind.CHANGE, issue = 1), testAgent(), decisions = null).prompt
 
         assertTrue("- 이슈와 지시에서 정하지 않은 것을 코드가 정했다. 사용자가 보는 동작, 데이터, 보안, 되돌리기 어려운 것만이다." in prompt, prompt)
     }
@@ -132,8 +132,12 @@ class MergeReviewPromptWriterTest {
         say("helper", "NONE", "/ade 올린 쪽의 말")
         assertEquals(listOf("운영자의 말"), marked(outside("Closes #7")))
 
+        // 목표의 PR만 병합하는 설정에서는 외부 PR을 리뷰만 한다.
+        policy = policy.copy(mode = ReviewMode.MERGE, goalOnly = true, decisionMaker = "Lead")
+        assertEquals(listOf("운영자의 말"), marked(outside("Closes #7")))
+
         // 병합까지 맡겼으면 최종 결정권자도 정할 수 있다.
-        policy = policy.copy(outside = OutsideReview.MERGE, decisionMaker = "Lead")
+        policy = policy.copy(goalOnly = false)
         assertEquals(listOf("운영자의 말", "결정권자의 말"), marked(outside("Closes #7")))
 
         // 이슈가 없으면 PR의 설명을 기준으로 보므로 가릴 것이 없다.
@@ -201,7 +205,7 @@ class MergeReviewPromptWriterTest {
             PullRequestSnapshot(PullRequestState.OPEN, HEAD, Instant.EPOCH, null, Instant.EPOCH, false, false, "main", Mergeability.READY, mergeCommit = null, title = title, body, author, isByBot = false)
         }
         pullRequests.changes = { listOf(change) }
-        return writer.writeOutside(task(TaskKind.REVIEW, issue = 12), HEAD, testAgent(), decisions = null)
+        return writer.writeOutside(task(TaskKind.REVIEW, issue = 12), HEAD, testAgent(), decisions = null).prompt
     }
 
     // 표시가 붙은 댓글의 글. 어느 절에 있든 센다. 감싼 글 안의 제목은 세지 않는다.

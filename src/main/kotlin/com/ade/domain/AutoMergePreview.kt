@@ -1,6 +1,6 @@
 package com.ade.domain
 
-// 지금의 규칙으로 자동 병합을 켜면 열린 PR 하나가 어떻게 될지. 본 때의 것이라 켠 뒤에 달라질 수 있다.
+// 지금의 규칙 그대로 '판정하고 병합'으로 바꾸면 열린 PR 하나가 어떻게 될지. 본 때의 것이라 바꾼 뒤에 달라질 수 있다.
 class AutoMergeForecast(
     val task: Task,
     val pullRequest: PullRequest,

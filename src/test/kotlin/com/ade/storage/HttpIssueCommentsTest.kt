@@ -84,6 +84,19 @@ class HttpIssueCommentsTest {
     }
 
     @Test
+    @DisplayName("이슈나 PR 하나의 댓글을 100개가 넘어도 모두 읽는다")
+    fun readsOne() {
+        answers = List(101) { comment("https://github.com/octo/sample/pull/4#issuecomment-$it", number = 4) }
+
+        val found: List<PostedComment> = comments.findOn(SAMPLE, 4)
+
+        assertEquals((1..2).map { "/repos/octo/sample/issues/4/comments?per_page=100&page=$it" }, requests)
+        assertEquals("101 4 true octo 7 댓글 2026-01-01T00:01:00Z", with(found.last()) { "${found.size} $issueNumber $isPullRequest ${remark.author.login} ${remark.author.id} ${remark.body} ${remark.writtenAt}" })
+        readStatus = 502
+        assertThrows(GitHubUnavailableException::class.java) { comments.findOn(SAMPLE, 4) }
+    }
+
+    @Test
     @DisplayName("이름이 pull인 저장소에서도 이슈와 PR을 가르고, 시각은 GitHub의 것을 쓴다")
     fun separatesByPath() {
         answers = listOf("issues", "pull").map { comment("https://github.com/octo/pull/$it/3#issuecomment-1$it", number = 3) }

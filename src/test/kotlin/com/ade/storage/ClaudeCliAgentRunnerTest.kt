@@ -96,7 +96,7 @@ class ClaudeCliAgentRunnerTest(
     @DisplayName("띄우지 못했으면 AgentNotStartedException이다. 띄웠지만 claude가 첫 줄을 내지 못했으면 시작하지 않은 것으로 돌려준다")
     fun tellsWhenAgentDidNotStart() {
         val failing = object : AgentLauncher {
-            override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+            override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>, startupFiles: StartupFiles?): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
         val job = AgentJob(testAttempt(), testAssignment(), Workspace(directory, "branch", directory), testRuntime("some-image"), "prompt", CancelSignal())

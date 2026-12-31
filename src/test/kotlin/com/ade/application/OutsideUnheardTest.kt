@@ -4,8 +4,8 @@ import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -177,7 +177,7 @@ class OutsideUnheardTest : OutsidePullRequestAppTest() {
         post("/ade ${question().label} 1", login = LEAD, association = "COLLABORATOR", id = 99)
         submitIssueRequests.execute()
         say("잠깐만요, 병합하지 마세요", login = LEAD)
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "@$me")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "@$me")
         track(2)
         assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
         assertTrue("@$me" in comments.written.last() && "lead-dev가 작성한 의견(잠깐만요, 병합하지 마세요" in comments.written.last(), comments.written.last())
@@ -222,7 +222,7 @@ class OutsideUnheardTest : OutsidePullRequestAppTest() {
         assertEquals("MERGED null $reviewed", "${state(task)} ${prompts.size}")
     }
 
-    private fun turnOnForLead(): Project = turnOn().also { chooseOutsideReview.execute(viewer, it.id, OutsideReview.MERGE, "@$LEAD") }
+    private fun turnOnForLead(): Project = turnOn().also { chooseReviewMode.execute(viewer, it.id, ReviewMode.MERGE, "@$LEAD") }
 
     // 화면에서 1번으로 답한다.
     private fun click() = answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)

@@ -12,11 +12,11 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeResult
-import com.ade.domain.OutsideReview
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.Remark
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,7 +63,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
     @DisplayName("화면에서 1번을 누른 운영자는 최종 결정권자가 아니어도 GitHub에서 거둘 수 있다")
     fun hearsOperator() {
         val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead-dev")
         hold()
         val task: TaskId = open(12)
         track()
@@ -551,7 +551,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             clean()
             forget()
             val project: Project = turnOn()
-            chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+            chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead-dev")
             hold()
             val task: TaskId = open(12)
             if (becomesDecider) track() else trackPullRequests.execute()
@@ -560,7 +560,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             repeat(2) { trackPullRequests.execute() }
             runNextTask.execute()
             if (becomesDecider) {
-                chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "other-dev")
+                chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "other-dev")
                 change(12) { it }
             }
             track(3)
@@ -586,9 +586,9 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
             post("/ade ${question().label} 환불이 두 번 나갑니다. 고치기 전에는 안 됩니다")
             track(2)
             if (turnsOff) {
-                chooseOutsideReview.execute(viewer, project.id, OutsideReview.OFF)
+                chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
                 track(2)
-                chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+                chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
                 change(12) { it }
             } else {
                 baseMerges.merged += commit(12, 2)
@@ -637,7 +637,7 @@ class OutsideObjectionTest : OutsidePullRequestAppTest() {
         listOf("/ade QQ 2" to false, "/ade QQ 2 환불이 두 번 나갑니다" to false, "/ade 2 환불이 두 번 나갑니다" to false, "/ade 2 환불이 두 번 나갑니다" to true, "/ade Q99999 2" to true, "/ade 병합하지 마세요" to false).forEach { (body, isRefused) ->
             clean()
             forget()
-            chooseOutsideReview.execute(viewer, turnOn().id, OutsideReview.MERGE, "lead-dev")
+            chooseReviewMode.execute(viewer, turnOn().id, ReviewMode.MERGE, "lead-dev")
             hold()
             val task: TaskId = open(12)
             track()
