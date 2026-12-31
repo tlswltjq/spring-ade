@@ -179,7 +179,6 @@ class GoalFaultTest(
     @DisplayName("밖에서 연 PR은 장애가 겹쳐도 리뷰한 코드만 한 번씩 병합하고, 최종 결정권자에게 물은 것은 답한 대로 한다")
     fun mergesOutside() {
         val projects: List<Pair<FakeGitHubApp.Repository, String>> = register(2)
-        projects.forEach { (_, project) -> untilAnswered("/api/v1/projects/$project/auto-merge/outside", """{"outside":"MERGE"}""", setOf(200), method = "PUT") }
         val opened: MutableList<OutsidePullRequest> = mutableListOf()
         val steps: List<() -> Unit> = Outside.entries.shuffled(random).flatMap { kind -> projects.map { (repository, project) -> { opened += OutsidePullRequest(repository, project, kind) } } }
         fun attendAll() {
@@ -207,6 +206,10 @@ class GoalFaultTest(
             repository to home.substringAfterLast('/')
         }
         registered.forEach { (_, project) -> real.waitUntil(Duration.ofMinutes(2), "시작하지 못했다: $project") { real.rows("select state from project where id = '$project'").single().single() == "READY" } }
+        registered.forEach { (_, project) ->
+            send(PageForm(open("/ui/projects/$project/auto-merge"), "mode-save").request(port, "mode" to "MERGE"))
+            send(PageForm(open("/ui/projects/$project/auto-merge"), "save").request(port, "scope" to "SMALL_CHANGES"))
+        }
         println("저장소 ${registered.size}개를 등록했다")
         return registered
     }

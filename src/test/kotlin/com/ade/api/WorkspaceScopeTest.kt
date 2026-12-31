@@ -68,6 +68,7 @@ class WorkspaceScopeTest(
         val failed: String = testProjects.insertTask(foreign, "FAILED", issue = 2)
 
         assertSameAsMissing("GET", queued) { "/tasks/$it" }
+        assertSameAsMissing("GET", queued) { "/tasks/$it/handoff" }
         assertSameAsMissing("GET", queued) { "/ui/tasks/$it" }
         assertSameAsMissing("GET", queued) { "/ui/tasks/$it/conflict" }
         assertSameAsMissing("POST", queued) { "/tasks/$it/cancel" }
@@ -80,6 +81,7 @@ class WorkspaceScopeTest(
 
         testLogin.viewer = other
         assertEquals(200, send("GET", "/tasks/$queued").statusCode())
+        assertEquals(200, send("GET", "/tasks/$queued/handoff").statusCode())
         assertEquals(200, send("POST", "/tasks/$queued/cancel").statusCode())
         assertEquals(200, send("POST", "/tasks/$failed/retry").statusCode())
     }

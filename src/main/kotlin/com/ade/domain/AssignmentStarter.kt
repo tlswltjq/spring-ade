@@ -89,7 +89,7 @@ class AssignmentStarter(
         submit(repository, projectId, now, label, findSeenGrade(repository.ref, now, label), approved)?.let { refuse(repository.ref, now, label, it) }
     }
 
-    // 라벨을 붙인 사람이 보고 승인한 등급. 큰 변경(T3, T4)의 등급이 `ade`보다 나중에 붙었으면 그 사람은 보지 못했다. 그때는 PR에서 다시 묻는다.
+    // 라벨을 붙인 사람이 본 등급. 기록으로만 남긴다. 큰 변경(T3, T4)의 등급이 `ade`보다 나중에 붙었으면 그 사람은 보지 못했다.
     private fun findSeenGrade(repository: RepositoryRef, issue: OpenIssue, label: AdeLabel): MergeGrade? {
         val grade: MergeGrade = issue.grade ?: return null
         if (label.by == null || !grade.needsPerson) return grade

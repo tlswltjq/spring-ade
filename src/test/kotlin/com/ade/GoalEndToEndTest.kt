@@ -60,6 +60,8 @@ class GoalEndToEndTest(
         home = press(open("/ui/projects/import"), "import-${repository.id}").response.uri().path.removeSuffix("/settings")
         press(open("$home/settings"), "save")
         waitUntil("시작하지 못했다") { "이슈를 골라" in open(home).text }
+        send(PageForm(open("$home/auto-merge"), "mode-save").request(port, "mode" to "MERGE"))
+        send(PageForm(open("$home/auto-merge"), "save").request(port, "scope" to "SMALL_CHANGES"))
         goals = "/api/v1/projects/${home.substringAfterLast('/')}/goals"
     }
 

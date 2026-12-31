@@ -5,11 +5,11 @@ import com.ade.domain.Goal
 import com.ade.domain.GoalStatus
 import com.ade.domain.OngoingStages
 import com.ade.domain.OngoingWork
-import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectActivity
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectSummary
+import com.ade.domain.ReviewMode
 import com.ade.domain.Turn
 
 // 프로젝트의 목록에 보여 줄 것. 화면은 여기의 글을 그대로 쓴다.
@@ -82,12 +82,13 @@ class ProjectCard(
         private fun autoMergeOf(activity: ProjectActivity): String {
             fun count(vararg turns: Turn): Int = turns.sumOf { activity.counts.turns[it] ?: 0 }
             val handed: Int = count(Turn.HELD, Turn.CONFLICT, Turn.CI, Turn.UNREAD)
-            val mergesOutside: Boolean = activity.autoMerge.outside == OutsideReview.MERGE
+            val toConfirm: String = if (handed > 0) " · PR ${handed}건은 직접 확인" else ""
             return when {
                 activity.autoMerge.haltedReason != null -> "자동 병합 멈춤"
-                !activity.autoMerge.enabled && !mergesOutside -> "자동 병합 꺼짐"
+                activity.autoMerge.mode == ReviewMode.OFF -> "PR을 리뷰하지 않음"
+                activity.autoMerge.mode == ReviewMode.REVIEW -> "PR을 판정만 함$toConfirm"
                 count(Turn.BASE) > 0 -> "자동 병합 멈춤 · 기준 브랜치의 CI 실패"
-                else -> (if (activity.autoMerge.enabled) "자동 병합 켜짐" else "외부 PR만 자동 병합") + if (handed > 0) " · PR ${handed}건은 직접 확인" else ""
+                else -> "자동 병합 켜짐$toConfirm"
             }
         }
 

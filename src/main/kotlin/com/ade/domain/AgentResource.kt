@@ -2,6 +2,7 @@ package com.ade.domain
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.nio.file.Path
 import java.util.Base64
 import java.util.HexFormat
 
@@ -55,6 +56,9 @@ enum class ResourceType(
 ) {
     CLAUDE_SUBSCRIPTION("Anthropic", BillingType.SUBSCRIPTION),
     ANTHROPIC_API_KEY("Anthropic", BillingType.API_KEY),
+
+    // 서버에서 Codex CLI로 로그인한 ChatGPT 구독. 인증 정보는 설정에 적지 않고 로그인 폴더에 있다(CodexLogins).
+    CODEX_SUBSCRIPTION("OpenAI", BillingType.SUBSCRIPTION),
     OPENAI_API_KEY("OpenAI", BillingType.API_KEY),
 }
 
@@ -102,9 +106,25 @@ class AgentResources(
     }
 }
 
+// 서버에서 로그인해 쓰는 자원(CODEX_SUBSCRIPTION)의 설정.
+class CodexLoginSettings(
+    // 자원의 이름과 로그인 폴더. `codex login`이 만든 auth.json이 그 안에 있다.
+    val directories: Map<String, Path>,
+    // 로그인을 갱신할 때 띄우는 image. Codex CLI가 들어 있다.
+    val image: String,
+)
+
+// 설정에 적지 않고 쓰는 동안 바뀌는 인증 정보(Codex 로그인의 token). 글에서 가릴 때 본다.
+fun interface RotatingSecrets {
+    // 지금까지 읽은 값 전부.
+    fun find(): List<String>
+}
+
 // 자원의 인증 정보. 구독이면 token, API key면 key다. DB와 로그에 남기지 않는다.
 class ResourceCredentials(
     private val byName: Map<String, String>,
+    // 부를 때마다 지금의 값을 돌려준다.
+    private val rotating: RotatingSecrets = RotatingSecrets { emptyList() },
 ) {
     init {
         byName.forEach { (name, value) ->
@@ -113,8 +133,24 @@ class ResourceCredentials(
         }
     }
 
+    private val fixedTraces: List<String> = findTraces(byName.values)
+
+    // 마지막으로 읽은 바뀌는 인증 정보와, 거기서 찾을 것.
+    @Volatile
+    private var rotatingTraces: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()
+
     // 글에서 찾을 것.
-    private val traces: List<String> = findTraces(byName.values)
+    private val traces: List<String>
+        get() {
+            val current: List<String> = rotating.find()
+            if (current.isEmpty()) return fixedTraces
+            var known: Pair<List<String>, List<String>> = rotatingTraces
+            if (known.first != current) {
+                known = current to findTraces(byName.values + current)
+                rotatingTraces = known
+            }
+            return known.second
+        }
 
     // 저장하거나 보여 줄 글에 섞인 인증 정보를 가린다. base64나 16진수로 바꿔 적은 것과, 줄을 바꾸거나 잘려 일부만 있는 것도 가린다.
     // 실수로 섞이는 것을 막는다. agent가 숨기려고 다르게 바꾼 것까지 찾지는 못한다.
@@ -123,6 +159,7 @@ class ResourceCredentials(
     // 가릴 것이 있는지.
     fun isIn(text: String): Boolean = traces.any { it in text }
 
+    // 설정에 적은 인증 정보. 로그인 폴더를 쓰는 자원(CODEX_SUBSCRIPTION)에는 없다.
     fun get(resource: AgentResource): String = byName.getValue(resource.name)
 
     companion object {

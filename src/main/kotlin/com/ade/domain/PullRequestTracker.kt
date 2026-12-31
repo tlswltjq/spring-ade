@@ -146,7 +146,7 @@ class PullRequestTracker(
         return status
     }
 
-    // 고치기를 기다리는 사이에 PR이 끝났거나, 밖에서 연 PR을 맡지 않기로 했다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
+    // 고치기를 기다리는 사이에 PR이 끝났거나, PR을 리뷰하지 않기로 했다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
     // 끝난 것을 알아챈 때만이 아니라 늘 찾는다. 그때 실행 중이던 작업이 한도에 걸려 다시 기다릴 수 있다.
     private fun dropNeedless() = pullRequestRepository.findNeedlessInQueue().forEach {
         try {

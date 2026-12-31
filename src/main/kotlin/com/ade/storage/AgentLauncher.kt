@@ -13,16 +13,31 @@ import java.util.concurrent.TimeoutException
 interface AgentLauncher {
     // owner는 이 명령을 맡은 시도나 확인이다. 예외를 던졌으면 명령을 띄우지 않은 것이다.
     // environment는 이 명령에만 넣는 환경 변수다. 인증 정보도 여기에 넣는다. 다른 process에 보이지 않게 넘긴다.
+    // startupFiles는 명령이 시작할 때만 읽는 파일이다. 읽은 뒤에 RunningAgent.removeStartupFiles로 지운다.
     fun start(
         owner: ContainerOwner,
         workspace: Workspace,
         runtime: AgentRuntime,
         command: List<String>,
         environment: Map<String, String> = emptyMap(),
+        startupFiles: StartupFiles? = null,
     ): RunningAgent
 
     // 검증 명령을 띄운다. agent가 다음 실행을 위해 남긴 것(받아 둔 라이브러리 등)은 쓰지 않는다. 바꿔 두었을 수 있다.
     fun startCheck(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>): RunningAgent = start(owner, workspace, runtime, command)
+}
+
+// 명령이 시작할 때만 읽는 파일. container의 폴더 하나에 두었다가, 명령이 읽은 뒤에 지운다.
+// agent가 실행하는 명령이 읽으면 안 되는 인증 정보를 넘길 때 쓴다. 환경 변수는 container가 끝날 때까지 /proc에 남는다.
+class StartupFiles(
+    // container 안의 폴더. 명령은 이 폴더에 쓸 수 있다.
+    val directory: String,
+    // 파일의 이름과 내용.
+    val files: Map<String, String>,
+) {
+    init {
+        require(files.keys.all { it.isNotBlank() && "/" !in it && it != "." && it != ".." }) { "폴더 바로 아래의 파일만 둘 수 있다" }
+    }
 }
 
 // 저장소도 받아 둔 라이브러리도 연결하지 않고 명령을 띄운다. 파일이 필요 없는 일(이슈 분류)에 쓴다.
@@ -52,6 +67,9 @@ interface RunningAgent : AutoCloseable {
 
     // 신호를 명령에 보낸다. 예: INT, TERM. 이미 끝났으면 아무것도 하지 않는다.
     fun signal(signal: String)
+
+    // 시작할 때 넣은 파일(StartupFiles)을 지운다. 지우지 못하면 예외를 던진다. 넣은 것이 없으면 아무것도 하지 않는다.
+    fun removeStartupFiles() {}
 
     companion object {
         private val STOP_WAIT: Duration = Duration.ofSeconds(1)

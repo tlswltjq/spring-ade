@@ -29,7 +29,7 @@ interface PullRequestJpaRepository : JpaRepository<PullRequestEntity, String> {
 
     @Query(
         "select p.task_id from pull_request p join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id " +
-            "where t.status in ('QUEUED', 'ASKED') and t.fix_number > 0 and (p.state <> 'OPEN' or (t.kind = 'REVIEW' and coalesce(rule.outside = 'OFF', true)))",
+            "where t.status in ('QUEUED', 'ASKED') and t.fix_number > 0 and (p.state <> 'OPEN' or (coalesce(rule.mode = 'OFF', true) and exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind in ('MERGE_REVIEW', 'FINDINGS'))))",
         nativeQuery = true,
     )
     fun findNeedlessInQueue(): List<String>

@@ -11,8 +11,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-// 규칙(AutoMergePolicy)에 맞는 PR을 병합까지 한 걸음씩 옮긴다. PullRequestTracker가 PR을 볼 때마다 부르고, 한 번에 한 걸음만 한다.
-// 차례: CI 통과 -> 바뀐 파일의 규칙 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> (크기 같은 규칙에 걸렸으면 깊은 리뷰) -> 병합. 어디서든 규칙에 어긋나면 이유와 함께 사람에게 넘긴다.
+// ADE가 연 PR을 리뷰하고, 규칙(AutoMergePolicy)에 맞으면 병합까지 한 걸음씩 옮긴다. PullRequestTracker가 PR을 볼 때마다 부르고, 한 번에 한 걸음만 한다.
+// 차례: CI 통과 -> 기준 branch 합치기 -> (다시 CI) -> 별도 에이전트의 리뷰 -> (고칠 것이 있으면 한 번 고치고 처음부터) -> (크기 같은 규칙에 걸렸으면 깊은 리뷰) -> 병합.
+// 판정만 하거나 규칙에 어긋나 사람이 병합할 PR도 리뷰는 한다. 기준 branch를 합치거나 차례를 기다리지 않고 리뷰한 뒤, 판정과 이유를 적어 넘긴다.
 // 리뷰와 CI는 지금의 마지막 commit에서 통과한 것만 친다. 병합해도 되는지는 AutoMergeJudge가 보고, 합치기와 병합을 시키는 것은 MergeSender가 한다. 여기서는 차례를 정하고 리뷰와 고치기를 시킨다.
 @Component
 @ConditionalOnWorker
@@ -37,10 +38,8 @@ class AutoMerger(
         val projectId: ProjectId = task.projectId ?: return
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(projectId)
         // 고치거나 리뷰하는 중이면 끝난 뒤에 본다. 실패했거나 취소한 작업은 사람의 차례다.
-        if (!policy.enabled || task.status != TaskStatus.PR_OPENED) return
+        if (policy.mode == ReviewMode.OFF || task.status != TaskStatus.PR_OPENED) return
         val last: AutoMergeState? = autoMergeRepository.find(id)
-        // Goal을 시작하며 켠 규칙은 사람이 보려고 둔 다른 PR을 병합하지 않는다. 이미 병합하려던 것이면 아래에서 사람에게 넘긴다.
-        if (policy.goalOnly && task.goalId == null && last?.status !in TRYING) return
         // 병합했지만 GitHub가 아직 열린 PR이라고 답했다.
         if (last?.status == AutoMergeStatus.MERGED) return
         if (last != null && isUnchanged(last, now, policy)) return
@@ -63,41 +62,53 @@ class AutoMerger(
 
     // 한 걸음을 뗀다. 상태를 이미 저장했거나 바꿀 것이 없으면 null이다. 값싼 것부터 본다. GitHub를 더 부르거나 AI를 쓰는 것은 뒤에 둔다.
     private fun advance(candidate: MergeCandidate): MergeObstacle? {
-        autoMergeJudge.findProblem(candidate)?.let { return it }
+        autoMergeJudge.findUnready(candidate)?.let { return it }
+        // 차례를 기다리는 동안 바뀐 것이 없으면 파일과 댓글을 다시 읽지 않는다.
+        if (isStillWaiting(candidate) && autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait(NEXT, first = false)
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
-        val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes)
-        autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
+        val files: List<ChangedFile> by lazy { autoMergeJudge.findFiles(candidate) }
+        val found: MergeObstacle? by lazy { autoMergeJudge.findManual(candidate, fixes) { files } }
+        val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes) { found }
+        autoMergeJudge.findReviewProblem(candidate, review, fixes) { files }?.let { return it }
+        // 사람이 병합할 PR이면 그 까닭.
+        val manual: MergeObstacle.Hold? = when (val obstacle: MergeObstacle? = found) {
+            is MergeObstacle.Wait -> return obstacle
+            is MergeObstacle.Hold -> obstacle
+            null -> null
+        }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
-        if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("먼저 병합할 PR을 기다립니다.", first = false)
-        val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
-        autoMergeJudge.findContentProblem(candidate, fixes, files)?.let { return it }
+        if (manual == null && autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait(NEXT, first = false)
         // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
-        if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
-        val doubt: String? = autoMergeJudge.findDoubt(candidate, fixes, files)
-        val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true)
-        autoMergeJudge.findReviewProblem(candidate, deepReview, fixes)?.let { return it }
+        if (review?.result == FixResult.RETURNED) return startFix(candidate, review, first = manual == null)
+        // 사람이 보기로 한 파일이 있으면 깊은 리뷰를 하지 않는다. 그 결과가 어떻든 사람에게 간다.
+        val doubt: String? = if (manual != null && (candidate.mode == ReviewMode.MERGE || AutoMergeRules(candidate.policy).findBlocker(files) != null)) null else autoMergeJudge.findDoubt(candidate, fixes, files)
+        val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true) { found }
+        autoMergeJudge.findReviewProblem(candidate, deepReview, fixes) { files }?.let { return it }
         val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
-        val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
+        val deepFor: String? = doubt.takeIf { review != null }
         // 시킨 병합이 끝나는 중일 수 있다. commit을 바꾸거나 새로 리뷰하지 않는다.
-        if ((base.behind > 0 || !isReviewed) && mergeSender.isSent(candidate)) return null
-        if (base.behind > 0) return mergeSender.updateBranch(candidate)
+        if (!isReviewed && mergeSender.isSent(candidate)) return null
+        if (manual != null) return if (isReviewed) MergeObstacle.Hold(manual.reason, deepReview ?: review) else AutoMergeRules(candidate.policy).findUnreadable(files)?.let { MergeObstacle.Hold(it) } ?: startReview(candidate, fixes, deepFor, first = false)
+        val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
+        if (base.behind > 0) return if (mergeSender.isSent(candidate)) null else mergeSender.updateBranch(candidate)
         autoMergeJudge.findBaseProblem(candidate, base)?.let { return it }
-        return if (!isReviewed) startReview(candidate, fixes, deepFor = doubt.takeIf { review != null }) else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, checkNotNull(candidate.policy.reviewer))) { it.enabled && it.version == candidate.policy.version }
+        return if (!isReviewed) startReview(candidate, fixes, deepFor, first = true)
+        else mergeSender.merge(candidate, pullRequestWriter.mergeMessage(candidate.task, checkNotNull(candidate.policy.reviewer))) { it.modeOf(candidate.task) == ReviewMode.MERGE && it.version == candidate.policy.version }
     }
 
-    // deepFor가 있으면 깊은 리뷰다.
-    private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>, deepFor: String?): MergeObstacle = with(candidate) {
+    // deepFor가 있으면 깊은 리뷰다. first면 병합할 PR이라 리뷰하는 동안 차례를 쥔다.
+    private fun startReview(candidate: MergeCandidate, fixes: List<TaskFix>, deepFor: String?, first: Boolean): MergeObstacle = with(candidate) {
         val reviewer: String = checkNotNull(policy.reviewer)
         autoMergeJudge.findReviewerProblem(this, fixes)?.let { return it }
         // 시작하지 못했는데 자리를 쥐면, 그 다른 작업이 기다리는 PR까지 막아 아무것도 움직이지 않을 수 있다.
         if (!fixStarter.start(task, head, FixCause.MergeReview(reviewer, deepFor = deepFor))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰합니다.", first = false)
-        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 심층 리뷰를 진행합니다. $deepFor", first = true)
+        return MergeObstacle.Wait(if (deepFor == null) "$reviewer 에이전트가 리뷰합니다." else "$reviewer 에이전트가 심층 리뷰를 진행합니다. $deepFor", first)
     }
 
-    private fun startFix(candidate: MergeCandidate, review: TaskFix): MergeObstacle = with(candidate) {
+    private fun startFix(candidate: MergeCandidate, review: TaskFix, first: Boolean): MergeObstacle = with(candidate) {
         autoMergeJudge.findFixProblem(this)?.let { return it }
         if (!fixStarter.start(task, head, FixCause.Findings(review.report.orEmpty()))) return MergeObstacle.Wait("같은 이슈의 다른 작업이 끝나면 리뷰 지적 사항을 수정합니다.", first = false)
-        return MergeObstacle.Wait("리뷰 지적 사항을 수정합니다.", first = true)
+        return MergeObstacle.Wait("리뷰 지적 사항을 수정합니다.", first)
     }
 
     private fun hold(candidate: MergeCandidate, obstacle: MergeObstacle.Hold) = with(candidate) {
@@ -105,12 +116,22 @@ class AutoMerger(
         if (last?.status != AutoMergeStatus.HELD || last.reason != obstacle.reason) log.info("PR을 사람에게 넘긴다: task={}, pr={}, {}", task.id.value, number, obstacle.reason)
         transactionTemplate.executeWithoutResult {
             mergeSender.save(this, AutoMergeStatus.HELD, obstacle.reason, notice)
-            if (last?.notified != notice) findingsReporter.hold(task, number, obstacle)
+            if (last?.notified != notice && !isVerdictTold(this, obstacle.review)) findingsReporter.hold(task, number, obstacle, mode)
         }
     }
 
+    // 병합 가능하다는 판정을 이미 알렸고 그 뒤에 설정만 바뀌었다. 이유의 글이 달라졌어도 사람이 할 일은 그대로다. 설정을 바꿀 때마다 열린 PR 모두에 리뷰한 글을 다시 달지 않는다. 지금의 이유는 화면에 있다.
+    private fun isVerdictTold(candidate: MergeCandidate, review: TaskFix?): Boolean =
+        candidate.last?.policyVersion != candidate.policy.version && review?.isReviewPassed == true && findingsReporter.isVerdictTold(review)
+
+    // PR을 읽은 뒤 저장하기 전에 바뀐 것은 그다음에 본다(OVERLAP).
+    private fun isStillWaiting(candidate: MergeCandidate): Boolean = with(candidate) {
+        last?.status == AutoMergeStatus.WAITING && last.reason == NEXT && last.headCommit == head && last.policyVersion == policy.version && !now.updatedAt.isAfter(last.updatedAt.minus(OVERLAP))
+    }
+
     companion object {
-        private val TRYING: Set<AutoMergeStatus?> = setOf(AutoMergeStatus.ACTIVE, AutoMergeStatus.WAITING, AutoMergeStatus.MERGING)
+        private const val NEXT = "먼저 병합할 PR을 기다립니다."
+        private val OVERLAP: Duration = Duration.ofMinutes(1)
         private val LOOK_ANYWAY: Duration = Duration.ofMinutes(10)
     }
 }

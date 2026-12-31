@@ -41,7 +41,7 @@ class NeedsHumanRepository(
           join pull_request p on p.task_id = t.id
           join project_auto_merge rule on rule.project_id = t.project_id
          where t.project_id = ? and progress.status = 'HELD' and p.state = 'OPEN'
-           and if(t.kind = 'REVIEW', rule.outside <> 'OFF', rule.enabled and t.status = 'PR_OPENED')
+           and rule.mode <> 'OFF' and (t.kind = 'REVIEW' or t.status = 'PR_OPENED')
         """,
     ).param(projectId.value).query { row, _ -> row.getInt(1) to row.getString(2) }.list().toMap()
 

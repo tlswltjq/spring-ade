@@ -395,7 +395,7 @@ class AnswerByLabelTest(
     fun keepsHeldDismissed() {
         issueTracker.pullRequests[30] = emptySet()
         val task: String = testProjects.insertTask(project, "PR_OPENED")
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'claude-sonnet', 'MERGE', 10, 100, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'claude-sonnet', 'MERGE', 10, 100, '', 1, now(6))").param(project.id.value).update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 30, 'OPEN', 0, now(6))").param(task).update()
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, updated_at) values (?, 'HELD', 'c1', now(6), 1, now(6))").param(task).update()
         keep()

@@ -9,7 +9,7 @@ class AutoMergeResults(
     val merged: List<AutoMergeRecord>,
 )
 
-// 켜 둔 동안 살펴본 PR만 센다. outside 말고는 ADE가 연 PR이다.
+// 리뷰를 맡긴 동안 살펴본 PR만 센다. outside 말고는 ADE가 연 PR이다.
 class AutoMergeCounts(
     // 병합된 PR. 사람이 병합한 것도 든다.
     val merged: Int,

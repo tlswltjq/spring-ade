@@ -75,7 +75,11 @@ class GoalPlanPromptWriter(
 
     // 사람이 볼 파일을 피하려고 일을 빼면 안 된다. 따로 나누게만 한다.
     private fun sizes(policy: AutoMergePolicy): String {
-        val merge: String = if (policy.enabled) "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면 리뷰를 한 번 더 해 늦어지고, 사람이 읽어야 하는 파일을 바꾸면 사람이 볼 때까지 멈춘다." else "PR은 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+        val merge: String = when {
+            policy.mode != ReviewMode.MERGE -> "PR은 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+            policy.scope == MergeScope.DOCUMENTS -> "문서만 바꾼 PR은 서버가 리뷰하고 병합한다. 나머지는 서버가 리뷰한 뒤 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+            else -> "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면 리뷰를 한 번 더 해 늦어지고, 사람이 읽어야 하는 파일을 바꾸면 사람이 볼 때까지 멈춘다."
+        }
         return """
             # 이슈 하나의 크기
 

@@ -68,7 +68,7 @@ enum class AgentExecutor(
     CLAUDE_CLI(AgentWork.TASK, listOf(ResourceType.CLAUDE_SUBSCRIPTION, ResourceType.ANTHROPIC_API_KEY), pricedByServer = false),
 
     // Codex CLI(codex app-server).
-    CODEX_CLI(AgentWork.TASK, listOf(ResourceType.OPENAI_API_KEY), pricedByServer = true),
+    CODEX_CLI(AgentWork.TASK, listOf(ResourceType.CODEX_SUBSCRIPTION, ResourceType.OPENAI_API_KEY), pricedByServer = true),
 
     // 서버가 Spring AI로 모델을 부른다(IssueAnalyzer).
     SPRING_AI(AgentWork.ANALYSIS, listOf(ResourceType.ANTHROPIC_API_KEY), pricedByServer = true, AnalysisToolNames.ALL),

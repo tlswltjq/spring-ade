@@ -2,6 +2,7 @@ package com.ade.domain
 
 import com.ade.ConditionalOnWorker
 import com.ade.storage.AutoMergeRepository
+import com.ade.storage.PullRequestRepository
 import com.ade.storage.TaskFixRepository
 import java.time.Clock
 import java.time.Instant
@@ -15,10 +16,12 @@ import org.springframework.stereotype.Component
 class ConflictFixStarter(
     private val taskFixRepository: TaskFixRepository,
     private val autoMergeRepository: AutoMergeRepository,
+    private val pullRequestRepository: PullRequestRepository,
+    private val findingsReporter: FindingsReporter,
     private val projectCatalog: ProjectCatalog,
     private val fixStarter: FixStarter,
     private val goalGate: GoalGate,
-    private val policy: FixPolicy,
+    private val fixPolicy: FixPolicy,
     private val clock: Clock,
 ) {
     // now는 방금 GitHub에서 읽은 열린 PR이고, conflicted는 앞에서 읽은 것까지 보아 충돌한 채인지다. 시작했거나 기다리면 true다. 이 PR에 지금 더 할 것이 없다.
@@ -31,24 +34,36 @@ class ConflictFixStarter(
         val fixes: List<TaskFix> = taskFixRepository.findAll(task.id)
         if (fixes.any { it.result != FixResult.DROPPED && it.cause is FixCause.Conflict && it.headCommit == now.headCommit }) return false
         // 풀어도 다른 PR이 병합되면 또 충돌할 수 있다. 사람이 새로 시켰으면 그 뒤부터 다시 센다.
-        if (fixes.takeLastWhile { it.cause !is FixCause.ReviewRequest }.count { it.cause is FixCause.Conflict } >= policy.maxFixes) return false
+        if (fixes.takeLastWhile { it.cause !is FixCause.ReviewRequest }.count { it.cause is FixCause.Conflict } >= fixPolicy.maxFixes) return false
         // 멈췄거나 상한에 닿은 Goal은 기다려도 풀지 않는다.
         if (goalGate.findStop(task.goalId) != null) return false
-        val merging: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
+        val policy: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
+        val mode: ReviewMode = policy.modeOf(task)
         // 금액만 모자라면 곧 다시 남거나 Goal이 사람에게 묻는다(GoalStepChooser). 그때까지 차례는 다른 PR에 내준다.
         if (goalGate.findHold(task.goalId) != null) {
-            if (merging.enabled) save(task, now, merging, AutoMergeStatus.WAITING, AutoMergeJudge.GOAL_SPENT)
+            if (mode != ReviewMode.OFF) save(task, now, policy, AutoMergeStatus.WAITING, AutoMergeJudge.GOAL_SPENT)
             return true
         }
         // 기준 branch가 막 바뀌어 GitHub가 다시 계산하고 있다. 사람에게 넘기지 않고 다음에 본다.
         if (now.conflicted == null) return true
-        if (merging.enabled && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
-            save(task, now, merging, AutoMergeStatus.WAITING, AutoMergeState.CONFLICT_WAITING)
+        // 병합할 PR끼리만 차례를 지킨다.
+        val takesTurn: Boolean = mode == ReviewMode.MERGE && !isForPerson(task, fixes)
+        if (takesTurn && autoMergeRepository.hasOtherActive(task.projectId, task.id)) {
+            save(task, now, policy, AutoMergeStatus.WAITING, AutoMergeState.CONFLICT_WAITING)
             return true
         }
         val started: Boolean = fixStarter.start(task, now.headCommit, FixCause.Conflict)
-        if (started && merging.enabled) save(task, now, merging, AutoMergeStatus.ACTIVE, "기준 브랜치와의 충돌을 해결하고 있습니다.")
+        if (started && mode != ReviewMode.OFF) save(task, now, policy, if (takesTurn) AutoMergeStatus.ACTIVE else AutoMergeStatus.WAITING, "기준 브랜치와의 충돌을 해결하고 있습니다.")
         return started
+    }
+
+    // 충돌을 풀어도 사람이 병합할 PR인지. 사람이 commit을 더했거나, 리뷰의 판정까지 알리며 사람에게 넘긴 것이다.
+    // CI가 멈췄거나 GitHub가 병합을 거절해 넘긴 것은 새 commit에서 병합할 수 있어 들지 않는다.
+    private fun isForPerson(task: Task, fixes: List<TaskFix>): Boolean {
+        if ((pullRequestRepository.find(task.id)?.personCommits ?: 0) > 0) return true
+        val held: AutoMergeState = autoMergeRepository.find(task.id)?.takeIf { it.status == AutoMergeStatus.HELD && it.reason != AutoMergeState.CONFLICTED } ?: return false
+        val review: TaskFix = fixes.lastOrNull { it.cause is FixCause.MergeReview && it.result != FixResult.DROPPED && it.headCommit == held.headCommit } ?: return false
+        return !review.isReviewPassed || findingsReporter.isVerdictTold(review)
     }
 
     private fun save(task: Task, now: PullRequestSnapshot, policy: AutoMergePolicy, status: AutoMergeStatus, reason: String) {

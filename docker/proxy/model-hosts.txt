@@ -1,3 +1,5 @@
 # 저장소가 allowed-hosts를 적었을 때도 늘 연결할 수 있는 주소: 모델 API
 api.anthropic.com
 api.openai.com
+# ChatGPT 구독으로 실행하는 Codex가 부르는 곳. 로그인을 갱신하는 곳(auth.openai.com)은 넣지 않는다. 갱신은 서버가 따로 한다.
+chatgpt.com

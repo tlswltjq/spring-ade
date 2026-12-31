@@ -109,7 +109,7 @@ class ReviewVerifier(
     private fun startOver(claimed: ClaimedTask, fix: TaskFix) {
         try {
             outageWaiter.run({ claimed.cancel.isReceived }) {
-                fixGuard.requireOpen(claimed.task)
+                fixGuard.requireOpen(claimed.task, fix)
                 workspaceManager.prepare(claimed.task, fix)
             }
         } catch (e: Exception) {
