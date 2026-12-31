@@ -46,6 +46,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Import
 import org.springframework.transaction.support.TransactionTemplate
@@ -494,12 +496,13 @@ class KeepNeedsHumanLabelsTest(
         assertEquals(emptyList<String>(), issueTracker.open.getValue(100).assignees)
     }
 
-    @Test
-    @DisplayName("자동 병합이 사람에게 넘긴 PR에도 붙인다. 사람이 떼면 병합하라는 뜻으로 보지 않고 다시 붙이지 않는다. 새 commit으로 다시 넘기면 새로 붙이고, 넘긴 것이 풀리면 뗀다")
-    fun marksHeldPullRequest() {
+    @ParameterizedTest
+    @ValueSource(strings = ["REVIEW", "MERGE"])
+    @DisplayName("리뷰 후 사람에게 넘긴 PR에도 붙인다. 사람이 떼면 병합하라는 뜻으로 보지 않고 다시 붙이지 않는다. 새 commit으로 다시 넘기면 새로 붙이고, 넘긴 것이 풀리면 뗀다")
+    fun marksHeldPullRequest(mode: String) {
         issueTracker.pullRequests[30] = emptySet()
         val task: String = testProjects.insertTask(project, "PR_OPENED")
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'claude-sonnet', 'MERGE', 10, 100, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, ?, 'claude-sonnet', 'MERGE', 10, 100, '', 1, now(6))").params(project.id.value, mode).update()
         jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 30, 'OPEN', 0, now(6))").param(task).update()
         jdbcClient.sql("insert into auto_merge (task_id, status, head_commit, head_since, policy_version, updated_at) values (?, 'HELD', 'c1', now(6), 1, now(6))").param(task).update()
         pass()
