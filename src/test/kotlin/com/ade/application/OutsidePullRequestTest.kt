@@ -99,6 +99,16 @@ class OutsidePullRequestTest(
     fun enforcesReview() {
         val project = testProjects.create(viewer, id = ProjectId("prj_12345678901234567890123456789012"))
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(mode = ReviewMode.MERGE, reviewer = REVIEWER))
+        pullRequests.listed += listed(14, isFromSameRepository = false)
+        track()
+        assertEquals(GateStatus.ACTION_REQUIRED, checks.published?.record?.result?.policy)
+        assertTrue(rows("select id from task").isEmpty())
+        pullRequests.listed = emptyList()
+        pullRequests.listed += listed(12, isDraft = true)
+        track()
+        assertEquals(GateStatus.QUEUED, checks.published?.record?.result?.review)
+        assertTrue(rows("select id from task").isEmpty())
+        pullRequests.listed = emptyList()
         pullRequests.changes = { listOf(ChangedFile("docs/guide.md", null, false, 1, "+text")) }
         answer("문서입니다.\nGRADE: T1\nVERDICT: MERGE")
         open(12)
@@ -110,14 +120,33 @@ class OutsidePullRequestTest(
         assertTrue(pullRequests.merged.isEmpty())
         checks.valid = true
         track()
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        sendReplies.execute()
+        track()
         assertTrue(checkNotNull(checks.published).record.result.allowed)
         assertTrue(pullRequests.merged.isEmpty())
+        say(12, remark("octo", "OWNER", "문서의 범위를 다시 확인해 주세요.", id = 7))
+        track()
+        assertTrue(checkNotNull(checks.published).record.result.needsApproval)
+        say(12, remark("octo", "OWNER", "/ade 다시 검토해 주세요", id = 7))
+        track(3)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW -"), fixes(task))
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        runNextTask.execute()
+        track()
+        sendReplies.execute()
+        track(3)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue(checkNotNull(checks.published).record.result.allowed)
         push(12, 2)
         blocked = false
         track()
         assertFalse(checkNotNull(checks.published).record.result.allowed)
         assertTrue(pullRequests.merged.isEmpty())
         runNextTask.execute()
+        track()
+        assertTrue(pullRequests.merged.isEmpty())
+        sendReplies.execute()
         track()
         assertEquals(1, pullRequests.merged.size)
     }
@@ -898,7 +927,7 @@ class OutsidePullRequestTest(
     }
 
     private fun listed(number: Int, headBranch: String = "fix/login", isFromSameRepository: Boolean = true, isDraft: Boolean = false) =
-        OpenPullRequest(number, "https://github.com/octo/sample/pull/$number", "로그인 고치기", headBranch, isFromSameRepository, isDraft, FakePullRequests.OPENED_AT)
+        OpenPullRequest(number, "https://github.com/octo/sample/pull/$number", "로그인 고치기", headBranch, isFromSameRepository, isDraft, FakePullRequests.OPENED_AT, commit(number, 1), "base")
 
     // 알아채고 CI를 읽은 다음 리뷰까지 한다. 처음 본 PR은 붙이고, CI를 읽고, 시작하는 데 한 번씩 든다.
     private fun review(): TaskId {

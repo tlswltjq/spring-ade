@@ -82,6 +82,8 @@ class OpenPullRequest(
     val isFromSameRepository: Boolean,
     val isDraft: Boolean,
     val openedAt: Instant,
+    val headSha: String? = null,
+    val baseSha: String? = null,
 )
 
 // 지금 병합할 수 있는지 GitHub가 본 것. 저장소의 보호 규칙까지 본다.

@@ -58,7 +58,7 @@ class HttpPullRequests(
         gitHubApi.open(repository).rest.getAll("/pulls?state=open&base={base}", object : ParameterizedTypeReference<List<ListedPullRequestJson>>() {}, baseBranch)
     }.map {
         // fork를 지웠으면 head의 저장소가 없다.
-        OpenPullRequest(it.number, it.htmlUrl, it.title, it.head.ref, isFromSameRepository = it.head.repo != null && it.head.repo.id == it.base.repo?.id, it.draft ?: false, it.createdAt)
+        OpenPullRequest(it.number, it.htmlUrl, it.title, it.head.ref, isFromSameRepository = it.head.repo != null && it.head.repo.id == it.base.repo?.id, it.draft ?: false, it.createdAt, it.head.sha, it.base.sha)
     }
 
     override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot {

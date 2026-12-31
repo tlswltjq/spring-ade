@@ -23,6 +23,7 @@ class GateCoordinator(
     private val judge: AutoMergeJudge,
     private val fixes: TaskFixReader,
     private val starter: FixStarter,
+    private val outsideTalk: OutsideTalkReader,
     private val comments: PullRequestComments,
     private val github: PullRequests,
     private val checks: GateChecks,
@@ -32,6 +33,29 @@ class GateCoordinator(
     private val transaction: org.springframework.transaction.support.TransactionTemplate,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    // 맡지 않은 PR에는 코드 실행이나 병합 없이 이유만 알린다. 같은 커밋의 다른 PR에 검사 결과를 덮어쓰지 않는다.
+    fun explainSkipped(repository: TargetRepository, pull: OpenPullRequest) {
+        val id = repository.projectId ?: return
+        val settings = properties.reviewGates.singleOrNull { it.project == id.value && it.branch == repository.baseBranch } ?: return
+        val head = pull.headSha?.takeIf { it.isNotBlank() } ?: return
+        val (key, result) = when {
+            !pull.isFromSameRepository -> "fork" to ReviewDecision.blocked("포크의 코드를 실행하지 않습니다. 관리자가 확인해 주세요.")
+            pull.isDraft -> "draft" to ReviewDecision.waiting("초안입니다. 리뷰 준비가 끝나면 초안을 해제하세요.")
+            else -> "reserved" to ReviewDecision.blocked("ADE 작업 기록이 없습니다. ade/ 이외의 브랜치를 사용하세요.")
+        }
+        try {
+            val project = checkNotNull(projects.find(id))
+            val context = GateContext(project.repository.id, pull.number, head, repository.baseBranch, pull.baseSha.orEmpty(),
+                policies.findPolicy(id).version, settings, checkNotNull(properties.app.id))
+            if (checks.shared(repository.ref, context)) return
+            val entry = GateEntry(key, GateRecord(context, pull.openedAt, 0, result), false, null)
+            checks.publish(repository.ref, entry)
+        } catch (e: Exception) {
+            rethrowIfInterrupted(e)
+            log.warn("리뷰 보류 사유 게시 실패: project={}, pr={}, {}", id.value, pull.number, e.toString())
+        }
+    }
 
     fun close(task: Task, now: PullRequestSnapshot) {
         if (properties.reviewGates.none { it.project == task.projectId?.value }) return
@@ -53,24 +77,34 @@ class GateCoordinator(
             if (policy.mode == ReviewMode.OFF) return strict
             val candidate = MergeCandidate(task, project, checkNotNull(pulls.find(task.id)), now, policy, policies.find(task.id))
             if (sender.isSent(candidate) || candidate.last?.status == AutoMergeStatus.MERGED) return strict
-            val before = gates.latest(task.id)
+            val context = context(candidate, settings)
+            val before = lock.locking {
+                gates.latest(task.id)?.takeIf { !it.record.closed && it.record.context == context }
+                    ?: gates.append(task.id, begin(candidate, context), Instant.now(clock))
+            }
             val record = try {
-                evaluate(candidate, settings, before?.record)
+                evaluate(candidate, settings, before.record)
             } catch (e: Exception) {
                 rethrowIfInterrupted(e)
-                before?.let { gates.mark(it.id, "GitHub 상태를 확인하지 못했습니다. 앱 권한과 연결을 확인하세요.") }
+                gates.mark(before.id, "GitHub 상태를 확인하지 못했습니다. 앱 권한과 연결을 확인하세요.")
+                if (strict) alert(candidate, before.record, "GitHub 상태 조회 실패")
                 throw e
             }
             val entry = lock.locking {
-                if (gates.latest(task.id)?.id != before?.id) null
-                else if (before?.record == record) before else gates.append(task.id, record, Instant.now(clock))
+                if (gates.latest(task.id)?.id != before.id) null
+                else if (before.record == record) before else gates.append(task.id, record, Instant.now(clock))
             } ?: return strict
+            if (strict) {
+                if (!record.result.allowed && !record.result.needsApproval) alert(candidate, record, record.result.reason)
+                report(candidate, record)
+            }
             if (!entry.published || record.result.allowed && !checks.confirmed(task.repository, entry)) {
                 try {
                     checks.publish(task.repository, entry)
                     gates.mark(entry.id, null)
                 } catch (e: Exception) {
                     gates.mark(entry.id, "GitHub 검사 게시 실패. 앱의 Checks 쓰기 권한과 연결을 확인하세요.")
+                    if (strict) alert(candidate, record, "GitHub 검사 게시 실패")
                     throw e
                 }
             }
@@ -82,11 +116,17 @@ class GateCoordinator(
         return strict
     }
 
-    private fun evaluate(c: MergeCandidate, settings: ReviewGate, previous: GateRecord?): GateRecord = with(c) {
+    private fun context(c: MergeCandidate, settings: ReviewGate): GateContext = with(c) {
         val repo = checkNotNull(projects.find(projectId)).repository
-        val ctx = GateContext(repo.id, number, head, now.baseBranch.orEmpty(), now.baseSha.orEmpty(), policy.version, settings, checkNotNull(properties.app.id))
-        val seed = previous?.takeIf { !it.closed && it.context == ctx }
-            ?: GateRecord(ctx, Instant.now(clock), task.fixNumber, ReviewDecision.waiting("독립 리뷰를 기다립니다."))
+        GateContext(repo.id, number, head, now.baseBranch.orEmpty(), now.baseSha.orEmpty(), policy.version, settings, checkNotNull(properties.app.id))
+    }
+
+    private fun begin(c: MergeCandidate, ctx: GateContext) =
+        GateRecord(ctx, Instant.now(clock), c.task.fixNumber, ReviewDecision.waiting("현재 PR의 상태를 확인합니다."))
+
+    private fun evaluate(c: MergeCandidate, settings: ReviewGate, seed: GateRecord): GateRecord = with(c) {
+        val ctx = context(c, settings)
+        if (ctx != seed.context) return begin(c, ctx)
         fun wait(reason: String) = seed.copy(result = ReviewDecision.waiting(reason), decision = null, owner = null, approval = null)
         fun block(reason: String) = wait(reason).copy(result = ReviewDecision.blocked(reason))
         if (now.state != PullRequestState.OPEN || ctx.base.isBlank() || ctx.branch != settings.branch || task.baseBranch != ctx.branch) return block("기준 브랜치를 확인하세요.")
@@ -110,6 +150,16 @@ class GateCoordinator(
         if (initial.review == GateStatus.QUEUED) {
             judge.findReviewerProblem(c, all)?.let { return current.copy(result = ReviewDecision.blocked(it.reason)) }
         }
+        // 같은 커밋의 재검토도 새 리뷰를 시작한다. 이미 시작한 리뷰보다 오래된 요청은 다시 쓰지 않는다.
+        if (task.kind == TaskKind.REVIEW && lastReview?.finishedAt != null && lastReview.result != FixResult.RETURNED &&
+            task.status == TaskStatus.PR_OPENED && settings.mode == GateMode.ENFORCE) {
+            val discussion = outsideTalk.read(c)
+            val request = discussion.findRequest(lastReview.createdAt)
+            if (request != null && discussion.isDecisive(request) && !request.author.isBot) {
+                judge.findReviewerProblem(c, all)?.let { return current.copy(result = ReviewDecision.blocked(it.reason)) }
+                return current.copy(result = ReviewDecision.waiting("새 요청에 따라 다시 리뷰합니다.").copy(startReview = true))
+            }
+        }
         if (initial.review != GateStatus.SUCCESS) return current
         val finished = checkNotNull(lastReview?.finishedAt)
         if (all.any { it.number > lastReview.number }) return block("리뷰 이후 작업이 변경됐습니다.").copy(afterFix = task.fixNumber)
@@ -119,40 +169,58 @@ class GateCoordinator(
         if (talk.verdicts.any { it.verdict == ReviewState.CHANGES_REQUESTED }) return hold("GitHub의 수정 요청이 남았습니다.")
         if (inquiries.findAll(InquirySubject.OfTask(task.id)).any { it.isOpen }) return hold("답변을 기다리는 질문이 있습니다.")
         if (talk.remarks.any { it.author.trusted && !it.author.isServer && it.isRequest && it.writtenAt > finished }) return hold("리뷰 뒤에 새 작업 요청이 있습니다.")
+        if (settings.mode == GateMode.ENFORCE) {
+            for (review in reviews.drop(reviews.indexOfLast { !it.isDeepReview })) {
+                val sent = replies.find(Reply.idFor(reportKey(review)))
+                if (sent?.sentAt == null) {
+                    return hold(if (sent?.isGivenUp(Instant.now(clock)) == true) "리뷰 댓글 게시 실패. 권한을 확인하고 재검토를 요청하세요." else "리뷰 댓글이 게시되기를 기다립니다.")
+                }
+            }
+        }
         if (checks.shared(repository, ctx)) return hold("같은 커밋을 쓰는 다른 열린 PR이 있습니다.")
         val base = judge.compareToBase(c)
         if (base.baseCommit != ctx.base || base.behind != 0) return hold("최신 기준 브랜치를 반영해 주세요.")
         judge.findBaseProblem(c, base)?.let { return hold(it.reason) }
         if (settings.mode == GateMode.ENFORCE && !checks.protectedByRules(repository, ctx)) return hold("GitHub 필수 검사와 업데이트 제한 규칙을 확인하세요.")
         val decider = makers.find(projectId, repository, policy)
+        val latest = talk.remarks.filter { it.author.trusted && !it.author.isServer && it.writtenAt > finished }.maxOfOrNull { it.writtenAt }
         val owner = settings.approverId.takeIf {
-            initial.needsApproval && settings.allowOwnerApproval && it == properties.app.operatorId && it == now.authorId &&
-                !now.isByBot && decider.equals(now.author, true) && decider.equals(repo.name.substringBefore('/'), true) &&
+            (initial.needsApproval || latest != null) && settings.allowOwnerApproval && it == properties.app.operatorId && it == now.authorId &&
+                !now.isByBot && decider.equals(now.author, true) && decider.equals(checkNotNull(projects.find(projectId)).repository.name.substringBefore('/'), true) &&
                 projects.findMembers(projectId).singleOrNull().equals(decider, true)
         }
-        val decision = seed.decision?.takeIf { it.actor == owner && it.at > finished && seed.reviewNumber == current.reviewNumber && seed.ci == ci.run }
+        val decision = seed.decision?.takeIf { it.actor == owner && it.at > (latest ?: finished) && seed.reviewNumber == current.reviewNumber && seed.ci == ci.run }
         val approved = talk.verdicts.singleOrNull {
             it.author.id == settings.approverId && it.author.trusted && !it.author.isBot && it.author.login.equals(decider, true) &&
                 it.author.id != now.authorId && it.verdict == ReviewState.APPROVED && it.review?.commit == head &&
-                it.writtenAt > finished && it.writtenAt > seed.since
+                it.writtenAt > finished && it.writtenAt > seed.since && (latest == null || it.writtenAt >= latest)
         }
-        val acceptedAt = approved?.writtenAt ?: decision?.takeIf { it.approved }?.at ?: finished
-        if (talk.remarks.any { it.author.trusted && !it.author.isServer && it.writtenAt > acceptedAt }) return hold("리뷰 뒤에 의견이 추가됐습니다. 다시 확인하세요.")
-        val result = ReviewDecision.of(policy, files, reviews, approved != null || decision?.approved == true, manual)
+        val result = ReviewDecision.of(policy, files, reviews, approved != null || decision?.approved == true, manual || latest != null)
         current.copy(result = result, owner = owner, decision = decision, approval = approved?.url)
+    }
+
+    private fun alert(c: MergeCandidate, record: GateRecord, reason: String) {
+        if (record.since.plusSeconds(1800) > Instant.now(clock)) return
+        val key = "gate-wait:${c.task.id.value}:${record.since}"
+        transaction.executeWithoutResult {
+            replies.appendIfAbsent(Reply.once(key, c.repository, c.number, "필수 검사를 30분 이상 기다렸습니다. $reason", Instant.now(clock)))
+        }
+    }
+
+    private fun reportKey(review: TaskFix) = "gate:${review.taskId.value}:${review.number}"
+
+    private fun report(c: MergeCandidate, record: GateRecord) {
+        val number = record.reviewNumber ?: return
+        val review = fixes.findAll(c.task.id).find { it.number == number && it.finishedAt != null && it.headCommit == c.head } ?: return
+        val body = "## ADE 독립 리뷰 · ${c.head.take(10)}\n\n${writer.quote(review.report)}"
+        transaction.executeWithoutResult {
+            replies.appendIfAbsent(Reply.once(reportKey(review), c.repository, c.number, body, Instant.now(clock)))
+        }
     }
 
     private fun proceed(c: MergeCandidate, entry: GateEntry) = with(c) {
         val record = entry.record
         val result = record.result
-        val review = record.reviewNumber?.let { n -> fixes.findAll(task.id).find { it.number == n } }
-        if (record.since.plusSeconds(1800) <= Instant.now(clock) && !result.allowed && !result.needsApproval) {
-            transaction.executeWithoutResult { replies.appendIfAbsent(Reply.once("gate-wait:${task.id.value}:${record.since}", repository, number, "필수 검사를 30분 이상 기다렸습니다. ${result.reason}", Instant.now(clock))) }
-        }
-        if (review?.finishedAt != null) {
-            val body = "## ADE 독립 리뷰 · ${head.take(10)}\n\n${writer.quote(review.report)}\n\n${result.reason}"
-            transaction.executeWithoutResult { replies.appendIfAbsent(Reply.once("gate:${task.id.value}:${review.number}", repository, number, body, Instant.now(clock))) }
-        }
         if (task.status != TaskStatus.PR_OPENED) return@with
         if (!result.allowed) {
             if (result.startReview) {
