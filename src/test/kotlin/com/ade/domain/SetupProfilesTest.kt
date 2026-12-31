@@ -16,7 +16,12 @@ class SetupProfilesTest {
     fun finds() {
         assertEquals(ours, profiles.find("node-24"))
         assertEquals(AgentRuntime("image"), profiles.find(null))
-        assertEquals(AgentRuntime("image", "mise use --global java@temurin-17\nmise use --global maven@3.9.11"), profiles.find("java-17+maven-3.9"))
+        // Maven은 archive.apache.org가 아니라 Maven Central에서 받는다(#388).
+        val maven = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz"
+        assertEquals(
+            AgentRuntime("image", "mise use --global java@temurin-17\nmise use --global 'http:maven[url=$maven,checksum_url=$maven.sha512]@3.9.11'"),
+            profiles.find("java-17+maven-3.9"),
+        )
         val both: AgentRuntime? = profiles.find("java-17+go-1.25")
         assertEquals("mise use --global java@temurin-17\nmise use --global go@1.25", both?.setup)
         assertEquals(BuiltInSetups.DEFAULT_HOSTS + setOf("proxy.golang.org", "sum.golang.org"), both?.allowedHosts)
@@ -27,7 +32,9 @@ class SetupProfilesTest {
     @Test
     @DisplayName("들어 있는 환경이 여는 기본 주소는 모델 API를 뺀 proxy의 기본 목록과 같다")
     fun sharesDefaultHosts() {
-        val file: List<String> = Files.readAllLines(Path.of("docker/proxy/allowed-hosts.txt")).filter { it.isNotBlank() && !it.startsWith("#") }
-        assertEquals(file.toSet() - setOf("api.anthropic.com", "api.openai.com"), BuiltInSetups.DEFAULT_HOSTS)
+        fun hosts(file: String): Set<String> = Files.readAllLines(Path.of("docker/proxy/$file")).filter { it.isNotBlank() && !it.startsWith("#") }.toSet()
+        val models: Set<String> = hosts("model-hosts.txt")
+        assertEquals(setOf("api.anthropic.com", "api.openai.com", "chatgpt.com"), models)
+        assertEquals(hosts("allowed-hosts.txt") - models, BuiltInSetups.DEFAULT_HOSTS)
     }
 }

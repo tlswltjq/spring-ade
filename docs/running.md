@@ -2,7 +2,7 @@
 
 내 컴퓨터에서 서버를 켜고, 내 구독으로 첫 작업을 맡겨 PR을 받기까지의 순서다. 설정마다의 뜻은 [사용 설명서](guide.md)에 있다.
 
-필요한 것은 Claude의 유료 구독이나 API key(Anthropic 또는 OpenAI), 작업을 맡길 GitHub 저장소, memory 16GB 정도의 컴퓨터다. 디스크는 10GB 이상 비워 둔다.
+필요한 것은 Claude나 ChatGPT의 유료 구독, 또는 API key(Anthropic이나 OpenAI), 작업을 맡길 GitHub 저장소, memory 16GB 정도의 컴퓨터다. 디스크는 10GB 이상 비워 둔다.
 
 > 지금까지 Linux에서만 실행했다. Windows와 macOS의 Docker Desktop에서는 아직 실행해 보지 않았다. 다르게 동작하면 4번의 `preflight`가 알려 준다. Docker 항목에서 실패하면 작업을 맡기지 않는다.
 
@@ -64,7 +64,7 @@ docker run --rm -it ade-agent claude setup-token
 
 구독 대신 API key를 쓰려면 예시에서 막아 둔 `anthropic-api-key`를 풀고 `claude-subscription`을 지운다. key는 [Claude Console](https://platform.claude.com/settings/keys)에서 만든다. 쓴 만큼 돈이 나간다. `budget-usd`는 이 자원에 쓸 수 있는 돈이고, 에이전트의 `budgetUsd`(한 번 실행에 쓸 돈, 기본 5)의 1.2배보다 작으면 에이전트를 등록할 수 없다. 작게 시작하려면 `budget-usd`를 3으로 적고, 5번에서 `"budgetUsd": 1`을 함께 보낸다.
 
-Codex로 실행하려면 [OpenAI의 API key](https://platform.openai.com/api-keys)를 `type: openai-api-key`로 적는다. 자원의 모양은 [자원](guide.md#자원)에 있다. ChatGPT 구독으로는 실행하지 않는다.
+Codex로 실행하려면 ChatGPT 구독으로 [서버에서 로그인](guide.md#chatgpt-구독으로-codex-실행하기)하거나, [OpenAI의 API key](https://platform.openai.com/api-keys)를 `type: openai-api-key`로 적는다. 자원의 모양은 [자원](guide.md#자원)에 있다.
 
 **GitHub**
 
@@ -111,7 +111,7 @@ curl -X PUT localhost:8080/agents/kotlin-backend -H 'Content-Type: application/j
 }'
 ```
 
-구독이나 API key는 `ade-local.yml`에 적은 것을 서버가 [실행기에 맞게](guide.md#자원) 쓴다. OpenAI의 key로 Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](guide.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](guide.md#분석)과 그 [평가](guide.md#평가)는 Anthropic의 API key가 있어야 한다.
+구독이나 API key는 `ade-local.yml`에 적은 것을 서버가 [실행기에 맞게](guide.md#자원) 쓴다. Codex를 쓰면 `"executor": "CODEX_CLI"`를 더하고, `model`을 `gpt-6.2-sol`처럼 OpenAI의 것으로 적는다. 이미 Claude로 등록한 이름은 Codex로 바꿀 수 없으므로 다른 이름으로 등록하고, `default-agent`도 그 이름으로 고친다. 역할과 허용할 명령은 [에이전트](guide.md#에이전트)를 보고 정한다. 이슈를 작업으로 나누는 [분석](guide.md#분석)과 그 [평가](guide.md#평가)는 Anthropic의 API key가 있어야 한다.
 
 ## 6. 첫 작업을 맡긴다
 
@@ -210,6 +210,7 @@ sudo ade setup
 | 버전, 상태, 자원의 한도 | `sudo ade status` |
 | 로그 | `sudo ade logs` |
 | 저장소를 더하거나 token을 바꾸기 | `sudo ade edit`로 고치고 `sudo ade check`, `sudo ade restart` |
+| ChatGPT 구독으로 Codex를 쓰려고 로그인하기 | `sudo ade codex-login`([ChatGPT 구독으로 Codex 실행하기](guide.md#chatgpt-구독으로-codex-실행하기)). 로그인이 끝났다는 실패가 나오면 다시 한다 |
 | 최신 release로 올리기, 올리기 전으로 돌아가기 | `sudo ade update`([release와 업데이트](#release와-업데이트)), `sudo ade rollback`([올린 버전을 되돌리기](#올린-버전을-되돌리기)) |
 | 기록을 백업하기, 되돌리기 | 저절로 한다. `sudo ade backup`, `sudo ade restore`([백업과 되살리기](#백업과-되살리기)) |
 | 끄기, 켜기 | `sudo ade stop`, `sudo ade start` |

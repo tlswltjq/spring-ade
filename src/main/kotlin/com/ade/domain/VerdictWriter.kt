@@ -79,7 +79,7 @@ class VerdictWriter(
 
     // unused는 이 판정을 알리기 전에 최종 결정권자가 한 Approve다.
     fun returned(candidate: MergeCandidate, review: TaskFix, unused: Remark?): String = write(
-        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.policy.outside == OutsideReview.MERGE) " $OVERRIDE" else ""}",
+        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.mode == ReviewMode.MERGE) " $OVERRIDE" else ""}",
         unused?.let { "${pullRequestWriter.mention(listOf(it.author.login))}[Approve](${it.url})는 이 판정을 알리기 전에 남긴 것이라 병합 승인으로 처리하지 않았습니다. 현재 코드를 그대로 병합하려면 판정을 확인한 뒤 다시 Approve해 주세요." },
         gradeOf(review),
         pullRequestWriter.quote(review.report),

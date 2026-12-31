@@ -130,9 +130,9 @@ class GoalProgressReader(
         if (task.status == TaskStatus.FAILED) return "고치지 못했습니다. ${task.failureReason.orEmpty()}".trim()
         if (task.status == TaskStatus.CANCELED) return "고치기를 취소했습니다."
         val policy: AutoMergePolicy = autoMergeRepository.findPolicy(checkNotNull(task.projectId))
-        if (!policy.enabled) return policy.haltedReason ?: "자동 병합이 꺼져 있어 직접 병합해야 합니다."
-        // 자동 병합이 보지 않는다(AutoMerger).
-        if (policy.goalOnly && task.goalId == null) return "자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다."
+        policy.haltedReason?.let { return it }
+        // 판정만 하는 프로젝트면 리뷰를 마쳐 넘길 때까지 기다린다.
+        if (policy.mode == ReviewMode.OFF) return "ADE가 PR을 리뷰하거나 병합하지 않는 프로젝트라 직접 병합해야 합니다."
         val fixes: List<TaskFix> = taskFixReader.findAll(task.id)
         val pushedAt: Instant? = fixes.filter { it.result == FixResult.PUSHED }.mapNotNull { it.finishedAt }.maxOrNull()
         // 방금 끝난 리뷰도 움직인 것이다. 끝내지 못했으면 한 번 더 한다.

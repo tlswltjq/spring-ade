@@ -44,6 +44,10 @@ class TaskController(
     @GetMapping("/tasks/{id}")
     fun get(@PathVariable id: String, viewer: Viewer?): TaskDetailResponse = TaskDetailResponse.from(getTask.execute(TaskId(id), viewer))
 
+    @GetMapping("/tasks/{id}/handoff")
+    fun handoff(@PathVariable id: String, viewer: Viewer?): TaskHandoffResponse =
+        TaskHandoffResponse.from(getTask.execute(TaskId(id), viewer))
+
     // 실패했거나 취소한 작업을 다시 기다리게 한다.
     @PostMapping("/tasks/{id}/retry")
     fun retry(@PathVariable id: String, viewer: Viewer?): TaskResponse = TaskResponse.from(retryTask.execute(TaskId(id), viewer))

@@ -166,7 +166,7 @@ val AgentExecutor.label: String
 val AgentExecutor.description: String
     get() = when (this) {
         AgentExecutor.CLAUDE_CLI -> "코드를 고칩니다. Claude 구독, 없으면 Anthropic API key"
-        AgentExecutor.CODEX_CLI -> "코드를 고칩니다. OpenAI API key"
+        AgentExecutor.CODEX_CLI -> "코드를 고칩니다. ChatGPT 구독, 없으면 OpenAI API key"
         AgentExecutor.SPRING_AI -> "이슈를 읽고 작업으로 나눕니다. Anthropic API key"
     }
 
@@ -174,5 +174,6 @@ val ResourceType.label: String
     get() = when (this) {
         ResourceType.CLAUDE_SUBSCRIPTION -> "Claude 구독"
         ResourceType.ANTHROPIC_API_KEY -> "Anthropic API key"
+        ResourceType.CODEX_SUBSCRIPTION -> "ChatGPT 구독"
         ResourceType.OPENAI_API_KEY -> "OpenAI API key"
     }

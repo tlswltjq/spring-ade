@@ -12,6 +12,7 @@ import com.ade.domain.InquirySubjectKind
 import com.ade.domain.ProjectId
 import com.ade.domain.RepositoryRef
 import com.ade.domain.TaskId
+import com.ade.domain.TriageId
 import com.ade.domain.WorkspaceId
 import java.sql.ResultSet
 import java.time.Instant
@@ -63,6 +64,11 @@ class InquiryRepository(
     // 답을 기다리는 것. 오래 기다린 것부터다. workspaceId가 없으면(ade.mode=local) 모두 읽는다.
     fun findOpen(workspaceId: WorkspaceId?): List<Inquiry> =
         jdbcClient.sql("$SELECT where q.status = 'OPEN' and ${ProjectSql.visible("q", workspaceId)} order by q.asked_at, q.id").param("workspace", workspaceId?.value)
+            .query { row, _ -> toInquiry(row) }.list()
+
+    // 이슈를 분류하다가 물은 것 가운데 답을 기다리는 것. projectId가 없으면 모든 프로젝트의 것이다.
+    fun findOpenTriages(projectId: ProjectId? = null): List<Inquiry> =
+        jdbcClient.sql("$SELECT where q.status = 'OPEN' and q.subject_kind = 'TRIAGE' and (:project is null or q.project_id = :project) order by q.id").param("project", projectId?.value)
             .query { row, _ -> toInquiry(row) }.list()
 
     // 그 작업이 지금 맡은 일(Task.fixNumber)을 하며 물은 수. 사람이 마지막으로 다시 맡긴 뒤의 것만 센다(TaskRepository.restartBudget).
@@ -120,6 +126,7 @@ class InquiryRepository(
     private fun toSubject(row: ResultSet): InquirySubject = when (InquirySubjectKind.valueOf(row.getString("subject_kind"))) {
         InquirySubjectKind.TASK -> InquirySubject.OfTask(TaskId(row.getString("subject_id")))
         InquirySubjectKind.GOAL -> InquirySubject.Goal(row.getString("subject_id"))
+        InquirySubjectKind.TRIAGE -> InquirySubject.Triage(TriageId(row.getString("subject_id")))
     }
 
     companion object {

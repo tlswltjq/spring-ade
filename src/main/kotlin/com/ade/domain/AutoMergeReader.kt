@@ -2,7 +2,6 @@ package com.ade.domain
 
 import com.ade.storage.AutoMergeRepository
 import com.ade.storage.PullRequestRepository
-import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskFixRepository
 import com.ade.storage.TaskRepository
 import org.springframework.stereotype.Component
@@ -14,13 +13,8 @@ class AutoMergeReader(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val taskFixRepository: TaskFixRepository,
-    private val restorationRepository: RestorationRepository,
 ) {
     fun readPolicy(project: Project): AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-
-    // Goal을 시작하면 자동 병합을 켤지(AutoMergeWriter.turnOnForGoals). policy는 그 프로젝트의 지금 규칙이다. 사람이 정한 적이 없을 때만 켠다.
-    // 백업에서 되살린 뒤에는 그전에 있던 프로젝트를 켜지 않는다. 백업한 뒤에 사람이 껐는데 그 기록이 없을 수 있다.
-    fun turnsOnForGoals(project: Project, policy: AutoMergePolicy): Boolean = policy.version == 0 && restorationRepository.findLast()?.isAfter(project.createdAt) != true
 
     // 끈 뒤에도 전에 한 일을 볼 수 있다.
     fun readResults(project: Project): AutoMergeResults {
@@ -44,13 +38,12 @@ class AutoMergeReader(
     fun findAll(tasks: List<TaskId>): Map<TaskId, AutoMergeState> = taskRepository.findAll(tasks).filter { it.projectId != null }.groupBy { checkNotNull(it.projectId) }
         .map { (projectId, group) -> findAll(projectId, group.map { it.id }) }.fold(emptyMap()) { all, found -> all + found }
 
-    // 규칙을 끄면 더 움직이지 않으므로 이미 병합한 것만 있다. 밖에서 연 PR은 따로 켜고 끈다(AutoMergePolicy.outside).
+    // PR을 맡지 않으면 더 움직이지 않으므로 이미 병합한 것만 있다.
     private fun findAll(id: ProjectId, ids: List<TaskId>): Map<TaskId, AutoMergeState> {
         val states: List<AutoMergeState> = autoMergeRepository.findAll(ids)
         if (states.isEmpty()) return emptyMap()
-        val policy: AutoMergePolicy = autoMergeRepository.findPolicy(id)
-        val outside: Set<TaskId> = taskRepository.findAll(states.map { it.taskId }).filter { it.kind == TaskKind.REVIEW }.map { it.id }.toSet()
-        return states.filter { it.status == AutoMergeStatus.MERGED || if (it.taskId in outside) policy.outside != OutsideReview.OFF else policy.enabled }.associateBy { it.taskId }
+        val isOff: Boolean = autoMergeRepository.findPolicy(id).mode == ReviewMode.OFF
+        return states.filter { it.status == AutoMergeStatus.MERGED || !isOff }.associateBy { it.taskId }
     }
 
     companion object {

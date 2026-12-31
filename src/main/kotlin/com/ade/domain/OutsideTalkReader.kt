@@ -22,9 +22,9 @@ class OutsideTalkReader(
     fun read(candidate: MergeCandidate): OutsideTalk = with(candidate) {
         val talk: PullRequestTalk = pullRequestComments.read(repository, number)
         val inquiries: List<Inquiry> = inquiryRepository.findAll(repository, number)
-        val policyChangedAt: Instant? = if (policy.outside == OutsideReview.MERGE) autoMergeRepository.findPolicyChangedAt(projectId) else null
+        val policyChangedAt: Instant? = if (mode == ReviewMode.MERGE) autoMergeRepository.findPolicyChangedAt(projectId) else null
         // 판정만 하면 결정권자를 부르지 않는다. 운영자의 말만 따른다.
-        val decider: String? = if (policy.outside == OutsideReview.MERGE) decisionMakers.find(projectId, repository, policy) else null
+        val decider: String? = if (mode == ReviewMode.MERGE) decisionMakers.find(projectId, repository, policy) else null
         fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }
@@ -39,7 +39,7 @@ class OutsideTalkReader(
         fun mayRefuse(sent: SentAnswer): Boolean = sent.remark.isRequest && sent.decision == MergeDecision.DECLINE && inquiries.any { it.decider != null && !it.askedAt.isAfter(sent.remark.writtenAt) }
         // Approve나 Request changes로 리뷰한 것은 글이 없어도 답이다. 정할 수 없는 사람의 것은 글만 의견으로 본다.
         // 취소한 리뷰는 그 사람의 마지막 것이면 답을 거둔 것이다. PR을 올린 쪽도 남의 리뷰를 취소할 수 있어, 없던 것으로 치지 않고 묻는다.
-        fun isVerdict(review: Remark): Boolean = (mayDecide(review.author) || wasDecider(review)) && (review.verdict != ReviewState.DISMISSED || (policy.outside == OutsideReview.MERGE && review in talk.verdicts))
+        fun isVerdict(review: Remark): Boolean = (mayDecide(review.author) || wasDecider(review)) && (review.verdict != ReviewState.DISMISSED || (mode == ReviewMode.MERGE && review in talk.verdicts))
         val verdicts: List<Remark> = talk.reviews.filter { isVerdict(it) }
         val all: List<SentAnswer> = ((talk.remarks - verdicts.toSet()).map { SentAnswer(it, InquiryRemark.of(it, inquiries)) } + verdicts.map { SentAnswer(it, answer = null) }).sortedBy { it.remark.writtenAt }
         val heard: List<SentAnswer> = all.filter { !it.remark.isFromServer && (it.remark.author.trusted || it.remark.author.login == now.author) }

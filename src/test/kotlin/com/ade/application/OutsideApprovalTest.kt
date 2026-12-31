@@ -4,7 +4,7 @@ import com.ade.FakePullRequests
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryId
 import com.ade.domain.Mergeability
-import com.ade.domain.OutsideReview
+import com.ade.domain.ReviewMode
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
@@ -164,7 +164,7 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
     @DisplayName("묻기 전에 남긴 Request changes는 최종 결정권자를 바꿔도 남는다. 새 결정권자가 정할 때까지 자동 병합하지 않는다")
     fun keepsRejectionAfterDeciderChanged() {
         val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead-dev")
         list(12)
         track(2)
         submit(ReviewState.CHANGES_REQUESTED, "이 방식은 안 됩니다", login = "lead-dev", association = "COLLABORATOR", id = 55)
@@ -172,7 +172,7 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
         if (rows("select id from task where status = 'QUEUED'").isNotEmpty()) runNextTask.execute()
         track(2)
         assertTrue(state(taskOf(12)).startsWith("RETURNED lead-dev가 변경을 요청했습니다"), state(taskOf(12)))
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "")
         track(3)
         if (rows("select id from task where status = 'QUEUED'").isNotEmpty()) runNextTask.execute()
         track(3)
@@ -292,7 +292,7 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("판정만 하는 저장소에서는 Approve해도 병합하지 않고 묻지도 않는다")
     fun onlyReports() {
-        turnOn(OutsideReview.REVIEW)
+        turnOn(ReviewMode.REVIEW)
         open(12)
         submit(ReviewState.APPROVED)
         track(3)
@@ -373,24 +373,24 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("병합까지 맡기기 전에 한 Approve로는 병합하지 않는다. 이유를 적어 묻고, 고칠 것이 있으면 올린 쪽을 기다린다")
     fun ignoresApprovalBeforeTurnedOn() {
-        val project: Project = turnOn(OutsideReview.REVIEW)
+        val project: Project = turnOn(ReviewMode.REVIEW)
         review(T3)
         open(12)
         track(2)
         submit(ReviewState.APPROVED)
         track(2)
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
         track(3)
         assertEquals(emptyList<String>(), pullRequests.merged.toList())
         assertTrue("프로젝트의 병합 설정을 변경하기 전에 남긴 것이라" in background(), background())
 
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.REVIEW)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
         review("1. 비밀번호를 로그에 남긴다.\nVERDICT: FIX")
         push(12, 2)
         runReview()
         track(2)
         submit(ReviewState.APPROVED)
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
         track(3)
         assertEquals("RETURNED [] 0", "${state(taskOf(12)).substringBefore(' ')} ${pullRequests.merged} ${rows("select id from inquiry where status = 'OPEN'").size}")
     }
@@ -432,12 +432,12 @@ class OutsideApprovalTest : OutsidePullRequestAppTest() {
     @DisplayName("리뷰하는 동안 결정권자가 Request changes를 남겼으면, 끝나기 전에 결정권자를 바꿔도 자동 병합하지 않는다")
     fun keepsRejectionWhileReviewing() {
         val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "boss")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "boss")
         list(12)
         track(2)
         submit(ReviewState.CHANGES_REQUESTED, login = "boss", association = "COLLABORATOR", id = 55)
         track()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "")
         runNextTask.execute()
         track(3)
         assertEquals("HELD []", "${state(taskOf(12)).substringBefore(' ')} ${pullRequests.merged}")

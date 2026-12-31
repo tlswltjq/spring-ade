@@ -3,10 +3,11 @@ package com.ade.domain
 import java.time.Duration
 import java.time.Instant
 
-// 프로젝트의 자동 병합 규칙. 저장하면 바로 따른다. 프로젝트의 설정(ProjectRevision)과 달리 이미 연 PR도 지금의 규칙을 따른다.
+// 프로젝트의 PR을 어디까지 맡을지와 자동 병합 규칙. 저장하면 바로 따른다. 프로젝트의 설정(ProjectRevision)과 달리 이미 연 PR도 지금의 규칙을 따른다.
 data class AutoMergePolicy(
-    val enabled: Boolean,
-    // 병합하기 전에 리뷰할 에이전트. 켜져 있으면 있다.
+    // ADE가 연 PR과 밖에서 연 PR에 똑같이 쓴다.
+    val mode: ReviewMode,
+    // PR을 리뷰할 에이전트. OFF가 아니면 있다.
     val reviewer: String?,
     val method: MergeMethod,
     // 바뀐 파일과 줄이 이보다 많으면 깊은 리뷰를 한 번 더 한다.
@@ -14,19 +15,22 @@ data class AutoMergePolicy(
     val maxLines: Int,
     // 바뀌면 사람에게 넘길 파일의 모양(PathPattern).
     val protectedPaths: List<String>,
-    // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다. outside만 정한 것은 세지 않는다. 스스로 병합할지는 아직 정하지 않은 것이다(AutoMergeReader.turnsOnForGoals).
+    // 저장할 때마다 는다. 한 번도 저장하지 않았으면 0이다.
     val version: Int,
-    // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 다시 켜면 없어진다.
+    // 병합한 뒤에 문제가 있어 서버가 멈췄으면 그 이유. 사람이 병합까지 다시 맡기면 없어진다.
     val haltedReason: String? = null,
-    // true면 Goal의 PR만 병합한다. Goal을 시작하며 서버가 켜면 true다. 끄거나 서버가 멈춰도 남아, 다시 켜면 그대로 따른다. 바꾸는 것은 사람이다.
+    // true면 Goal의 PR만 병합하고 나머지는 판정만 한다. 맡지 않거나 서버가 멈춰도 남아, 다시 맡기면 그대로 따른다. 바꾸는 것은 사람이다.
     val goalOnly: Boolean = false,
-    // 밖에서 연 PR을 어디까지 맡는지. enabled와 따로 정한다. 맡으면 reviewer가 있다.
-    val outside: OutsideReview = OutsideReview.OFF,
     // 밖에서 연 PR을 병합할지 정할 사람의 GitHub 이름. 정하지 않았으면 없다. 그때 누구인지는 DecisionMakers가 정한다.
     val decisionMaker: String? = null,
+    // 사람의 승인 없이 병합할 범위. ADE가 연 PR과 밖에서 연 PR에 함께 쓴다.
+    val scope: MergeScope = MergeScope.DOCUMENTS,
 ) {
-    // 리뷰를 맡을 에이전트가 있어야 하는지.
-    val needsReviewer: Boolean get() = enabled || outside != OutsideReview.OFF
+    // Goal의 것이 아닌 PR을 어디까지 맡는지. 밖에서 연 PR도 든다.
+    val modeOutsideGoal: ReviewMode get() = if (mode == ReviewMode.MERGE && goalOnly) ReviewMode.REVIEW else mode
+
+    // 이 작업의 PR을 어디까지 맡는지.
+    fun modeOf(task: Task): ReviewMode = if (task.goalId == null) modeOutsideGoal else mode
 
     // 기본값에는 있지만 이 규칙에는 없는 보호 경로. 규칙을 저장한 뒤에 기본값이 늘었거나 사람이 뺀 것이다. 저장한 규칙은 저절로 바꾸지 않는다.
     val missingPaths: List<String> get() = DEFAULT.protectedPaths.filter { path -> protectedPaths.none { it.equals(path, ignoreCase = true) } }
@@ -34,7 +38,7 @@ data class AutoMergePolicy(
     companion object {
         // 처음에 채워 두는 값. 사람이 고칠 수 있다. 데이터, 로그인과 권한, 돈, 빌드와 배포, 스스로 병합하는 기준을 건드리는 것이다.
         val DEFAULT = AutoMergePolicy(
-            enabled = false, reviewer = null, MergeMethod.MERGE, maxFiles = 10, maxLines = 300,
+            ReviewMode.OFF, reviewer = null, MergeMethod.MERGE, maxFiles = 10, maxLines = 300,
             protectedPaths = listOf(
                 "migration", "migrations", "*.sql",
                 "*auth*", "*login*", "*security*", "*permission*", "*secret*", "*.pem", ".env*",
@@ -48,15 +52,24 @@ data class AutoMergePolicy(
     }
 }
 
-// 밖에서 연 PR(ADE의 작업이 열지 않은 것)을 어디까지 맡는지.
-enum class OutsideReview {
-    // 맡지 않는다.
+// 리뷰를 통과하면 사람의 승인 없이 병합할 범위. T3와 T4는 어느 쪽이든 사람이 승인한다.
+enum class MergeScope {
+    // 문서 파일만 바꾼 T1.
+    DOCUMENTS,
+
+    // T1과 T2.
+    SMALL_CHANGES,
+}
+
+// PR을 어디까지 맡는지. 누가 연 PR이든 같다.
+enum class ReviewMode {
+    // 리뷰하지 않는다.
     OFF,
 
     // 판정과 이유를 PR에 댓글로 단다. 병합은 사람이 한다.
     REVIEW,
 
-    // 판정하고, 기준을 통과하면 병합한다. 사람이 정할 것은 최종 결정권자에게 PR에서 묻는다.
+    // 판정하고, 기준을 통과하면 병합한다. 사람이 정할 것은 넘긴다. 밖에서 연 PR이면 최종 결정권자에게 PR에서 묻는다.
     MERGE,
 }
 
@@ -96,6 +109,23 @@ class AutoMergeRules(
         )
     }
 
+    // 리뷰할 수 없는 까닭. 없으면 null이다.
+    fun findUnreadable(files: List<ChangedFile>): String? = if (files.isEmpty()) "변경된 파일이 없습니다." else if (isTooLong(files)) TOO_LONG else null
+
+    // 바뀐 파일이 사람의 승인 없이 병합할 범위(AutoMergePolicy.scope)를 벗어났으면 그것. 리뷰어가 T1이라고 해도 본다. 리뷰어는 틀릴 수 있다.
+    fun findOutOfScope(files: List<ChangedFile>): RuleProblem? {
+        if (policy.scope == MergeScope.SMALL_CHANGES) return null
+        val others: List<String> = files.filterNot { file -> listOfNotNull(file.path, file.previousPath).all { isDocument(it) } }.map { it.path }
+        return if (others.isEmpty()) null else RuleProblem("문서가 아닌 파일을 변경했습니다(${name(others)}). $ONLY_DOCUMENTS", SCOPE)
+    }
+
+    // 등급이 그 범위를 벗어난 까닭. T3와 T4는 범위와 상관없이 사람이 승인하므로 여기서 보지 않는다(AutoMergeJudge.findGradeProblem).
+    fun findOutOfScope(grade: MergeGrade?): String? =
+        if (policy.scope == MergeScope.DOCUMENTS && grade == MergeGrade.T2) "등급이 ${grade.description}입니다. $ONLY_DOCUMENTS" else null
+
+    // 확실하지 않으면 문서가 아닌 것으로 본다. 프로그램이나 에이전트가 읽는 글일 수 있는 폴더, 도구의 설정을 두는 폴더(".cursor"), ".txt"처럼 설정에도 쓰는 이름(requirements.txt, CMakeLists.txt)은 뺀다.
+    private fun isDocument(path: String): Boolean = DOCUMENT.containsMatchIn(path) && path.split('/').dropLast(1).none { it.lowercase() in PROGRAM_FOLDERS || it.startsWith('.') }
+
     private fun isTest(path: String): Boolean = path.contains("test", ignoreCase = true) || path.contains("spec", ignoreCase = true)
 
     private fun name(paths: List<String>): String = paths.joinToString(limit = MAX_NAMES) { path -> "`${path.replace("`", "").let { if (it.length <= MAX_PATH_LENGTH) it else it.cutTo(MAX_PATH_LENGTH) + "…" }}`" }
@@ -107,14 +137,19 @@ class AutoMergeRules(
         // 줄바꿈 같은 글자. 화면에서 다른 이름으로 보이게 한다.
         private val ODD_NAME = Regex("""[\p{Cntrl}\p{Cf}\u0085\u2028\u2029]""")
         private const val SUBMODULE = "Subproject commit "
+        private val DOCUMENT = Regex("""\.(?:md|markdown|adoc|asciidoc|rst)$""", RegexOption.IGNORE_CASE)
+        private val PROGRAM_FOLDERS: Set<String> = setOf("src", "resources", "templates", "prompts", "agents", "skills", "commands")
+        // findOutOfScope가 준 RuleProblem의 keys.
+        val SCOPE: Set<String> = setOf("scope")
+        private const val ONLY_DOCUMENTS = "자동 병합 범위가 '문서만'이라서 승인이 필요합니다."
         private const val MAX_NAMES = 5
         private const val MAX_PATH_LENGTH = 200
 
         // 리뷰하는 agent의 prompt에 들어간다.
-        private const val MAX_PATCH_LENGTH = 100_000
+        const val MAX_PATCH_LENGTH = 100_000
         const val TOO_LONG = "변경 내용이 너무 많아 리뷰할 수 없습니다."
 
-        fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.sumOf { it.patch.orEmpty().length } > MAX_PATCH_LENGTH
+        fun isTooLong(files: List<ChangedFile>): Boolean = files.size >= PullRequests.MAX_CHANGES || files.any { it.patch.orEmpty().length > MAX_PATCH_LENGTH }
     }
 }
 

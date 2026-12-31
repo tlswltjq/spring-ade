@@ -70,6 +70,6 @@ enum class ProjectStop {
     // 저장소를 볼 권한을 잃었다(ProjectState.BLOCKED).
     BLOCKED,
 
-    // 병합한 뒤 기준 branch의 CI가 실패해 자동 병합을 껐다(MergeWatcher).
+    // 병합한 뒤 기준 branch의 CI가 실패해 자동 병합을 멈췄다(MergeWatcher).
     AUTO_MERGE_HALTED,
 }

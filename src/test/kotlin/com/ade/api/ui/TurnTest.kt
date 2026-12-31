@@ -189,11 +189,11 @@ class TurnTest(
         )
     }
 
-    // 밖에서 연 PR. 충돌이나 CI의 실패는 올린 쪽이 고치고, 자동 병합을 끈 것과 상관없다.
+    // 밖에서 연 PR. 충돌이나 CI의 실패는 올린 쪽이 고친다.
     private fun outsideCases(): List<Case> {
-        fun projectOf(outside: String): Project = projects.create(viewer).also {
+        fun projectOf(mode: String): Project = projects.create(viewer).also {
             autoMerge(it)
-            jdbcClient.sql("update project_auto_merge set enabled = false, outside = ? where project_id = ?").params(outside, it.id.value).update()
+            jdbcClient.sql("update project_auto_merge set mode = ? where project_id = ?").params(mode, it.id.value).update()
         }
         val project: Project = projectOf("REVIEW")
         val merging: Project = projectOf("MERGE")
@@ -250,7 +250,8 @@ class TurnTest(
             Case("ADE가 풀지 못한 충돌", add(active, "PR_OPENED", 6).also { pullRequest(it, conflicted = true) }.also { progress(it, "HELD") }, Turn.CONFLICT),
             Case("앞의 PR을 기다렸다 ADE가 풀 충돌", add(active, "PR_OPENED", 16).also { pullRequest(it, ci = "STOPPED", conflicted = true) }.also { progress(it, "WAITING", AutoMergeState.CONFLICT_WAITING) }, Turn.MERGE),
             Case("앞의 PR을 기다린 채 한 시간 넘게 읽지 못했다", add(active, "PR_OPENED", 17, minutesAgo = 90).also { pullRequest(it, conflicted = true, minutesAgo = 90) }.also { progress(it, "WAITING", AutoMergeState.CONFLICT_WAITING, minutesAgo = 90) }, Turn.UNREAD),
-            Case("목표의 PR만 병합하면 다른 PR은 사람이 본다", insert(active.first, "PR_OPENED").also { pullRequest(it, ci = "PASSED") }, Turn.REVIEW),
+            Case("목표의 PR만 병합해도 다른 PR을 리뷰한다", insert(active.first, "PR_OPENED").also { pullRequest(it, ci = "PASSED") }, Turn.MERGE),
+            Case("리뷰한 뒤에는 사람이 본다", insert(active.first, "PR_OPENED").also { pullRequest(it, ci = "PASSED") }.also { progress(it, "HELD") }, Turn.HELD),
             Case("상한에 닿은 목표의 작업", add(limited, "QUEUED", 1), Turn.LIMIT), Case("상한에 닿은 목표의 PR", add(limited, "PR_OPENED", 2).also { pullRequest(it, ci = "PASSED") }, Turn.LIMIT),
             Case("멈춘 목표에 PR이 남았다", add(stopped, "FAILED", 1).also { pullRequest(it) }, Turn.RETRY), Case("멈춘 목표의 실패", add(stopped, "FAILED", 2), Turn.ENDED),
         )
@@ -472,9 +473,9 @@ class TurnTest(
     @DisplayName("카드는 PR 하나를 넘긴 것과 자동 병합이 멈춘 것을 나눠 말한다. 충돌해 넘긴 PR은 이유를 한 번만 센다")
     fun tellsAutoMergeApart() {
         val project: Project = projects.create(viewer)
-        fun card(): String = client.get("/ui/projects").lines.single { "자동 병합 " in it }.substringAfter("방금 ")
+        fun card(): String = client.get("/ui/projects").lines.single { "자동 병합 " in it || "PR을 " in it && it.startsWith("마지막 활동") }.substringAfter("방금 ")
         val task: String = insert(project, "PR_OPENED").also { pullRequest(it, ci = "PASSED") }
-        assertEquals("자동 병합 꺼짐", card())
+        assertEquals("PR을 리뷰하지 않음", card())
         autoMerge(project)
         assertEquals("자동 병합 켜짐", card())
         jdbcClient.sql("update pull_request set conflicted = true").update()
@@ -488,14 +489,18 @@ class TurnTest(
         jdbcClient.sql("update pull_request set conflicted = false").update()
         jdbcClient.sql("update auto_merge set status = 'ACTIVE', reason = ?").param(AutoMergeState.BASE_FAILED).update()
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '병합한 뒤 CI가 실패했습니다.'").update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = '병합한 뒤 CI가 실패했습니다.'").update()
         assertEquals("자동 병합 멈춤", card())
-        // 밖에서 연 PR만 맡았어도 같다.
-        jdbcClient.sql("update project_auto_merge set outside = 'MERGE', halted_reason = null").update()
+        // 밖에서 연 PR이어도 같다.
+        jdbcClient.sql("update project_auto_merge set mode = 'MERGE', halted_reason = null").update()
         jdbcClient.sql("update task set kind = 'REVIEW' where id = ?").param(task).update()
         assertEquals("자동 병합 멈춤 · 기준 브랜치의 CI 실패", card())
         jdbcClient.sql("update auto_merge set status = 'HELD'").update()
-        assertEquals("외부 PR만 자동 병합 · PR 1건은 직접 확인", card())
+        assertEquals("자동 병합 켜짐 · PR 1건은 직접 확인", card())
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW'").update()
+        assertEquals("PR을 판정만 함 · PR 1건은 직접 확인", card())
+        jdbcClient.sql("update project_auto_merge set mode = 'OFF'").update()
+        assertEquals("PR을 리뷰하지 않음", card())
     }
 
     @Test
@@ -542,7 +547,7 @@ class TurnTest(
 
     private fun autoMerge(project: Project, goalOnly: Boolean = false) {
         jdbcClient.sql(
-            "insert into project_auto_merge (project_id, enabled, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, ?, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
+            "insert into project_auto_merge (project_id, mode, goal_only, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', ?, 'merge-reviewer', 'MERGE', 10, 300, '', 1, utc_timestamp(6))",
         ).params(project.id.value, goalOnly).update()
     }
 

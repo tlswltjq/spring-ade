@@ -18,6 +18,7 @@ import com.ade.domain.GoalRoundView
 import com.ade.domain.GoalStatus
 import com.ade.domain.GoalView
 import com.ade.domain.InquiryStatus
+import com.ade.domain.MergeScope
 import com.ade.domain.ProjectId
 import com.ade.domain.ProjectOverview
 import com.ade.domain.PullRequestState
@@ -43,8 +44,8 @@ class GoalForm(
     // 지금 맡길 수 없으면 그 이유.
     val blocked: String?,
     val isPublic: Boolean,
-    // 안전한 PR을 서버가 병합하는지. 아니면 사람이 병합해야 나아간다.
-    val willMerge: Boolean,
+    // 서버가 스스로 병합하는 PR. 없으면 사람이 모두 병합해야 나아간다.
+    val merging: String?,
     val isHalted: Boolean,
     val budget: String,
 ) {
@@ -55,7 +56,8 @@ class GoalForm(
             input.instruction, input.key, input.unsent,
             blocked = overview.tasks.obstacle?.let { messageOf(it, overview.summary.project.state, "작업") }
                 ?: "코드를 쓸 기본 에이전트를 정하지 않았습니다. 설정에서 고르면 맡길 수 있습니다.".takeIf { overview.tasks.defaultAgent == null },
-            isPublic = !overview.summary.project.repository.isPrivate, willMerge = board.willMerge, isHalted = board.isHalted, budget = usd(board.limits.budgetUsd).removeSuffix(".00"),
+            isPublic = !overview.summary.project.repository.isPrivate,
+            merging = board.merging?.let { if (it == MergeScope.DOCUMENTS) "문서만 변경한 PR은 자동 병합하고, 나머지는 리뷰한 뒤 승인을 요청합니다." else "안전한 PR은 자동 병합하고, 나머지는 검토를 요청합니다." }, isHalted = board.isHalted, budget = usd(board.limits.budgetUsd).removeSuffix(".00"),
         )
     }
 }

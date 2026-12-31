@@ -75,7 +75,11 @@ class GoalPlanPromptWriter(
 
     // 사람이 볼 파일을 피하려고 일을 빼면 안 된다. 따로 나누게만 한다.
     private fun sizes(policy: AutoMergePolicy): String {
-        val merge: String = if (policy.enabled) "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면 리뷰를 한 번 더 해 늦어지고, 사람이 읽어야 하는 파일을 바꾸면 사람이 볼 때까지 멈춘다." else "PR은 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+        val merge: String = when {
+            policy.mode != ReviewMode.MERGE -> "PR은 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+            policy.scope == MergeScope.DOCUMENTS -> "문서만 바꾼 PR은 서버가 리뷰하고 병합한다. 나머지는 서버가 리뷰한 뒤 사람이 읽고 병합한다. 그래도 아래의 크기에 맞춘다."
+            else -> "서버가 PR을 리뷰하고 병합한다. 아래의 크기를 넘으면 리뷰를 한 번 더 해 늦어지고, 사람이 읽어야 하는 파일을 바꾸면 사람이 볼 때까지 멈춘다."
+        }
         return """
             # 이슈 하나의 크기
 
@@ -177,7 +181,7 @@ class GoalPlanPromptWriter(
     private fun StringBuilder.appendAnswers(answers: List<GoalAnswer>) {
         val answered: List<GoalAnswer> = answers.filter { it.answer != null }
         if (answered.isEmpty()) return
-        appendLine("# 사람의 답\n\n전에 물은 것에 사람이 답한 것이다. 물은 차례대로다. 지시와 다르면 답을 따르고, 답끼리 다르면 나중의 것을 따른다.\n")
+        appendLine("# 사람의 답\n\n전에 물은 것에 사람이 답한 것이다. 물은 차례대로다. 지시와 다르면 답을 따르고, 답끼리 다르면 나중의 것을 따른다. 마지막 답이 목표를 멈추거나 보류하라는 뜻으로 보이면, 새 이슈를 내지 말고 멈출지 묻는다.\n")
         // 물음은 나누는 agent가 쓴 것일 수 있다. 줄을 바꿔 사람의 답처럼 적지 못하게 한 줄로 만든다.
         answered.forEach { appendLine("- 물음: ${it.question.trim().replace(BLANKS, " ")}\n  답(${it.answeredAt}): ${indented(checkNotNull(it.answer))}") }
         appendLine()

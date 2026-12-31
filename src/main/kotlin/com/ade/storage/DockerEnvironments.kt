@@ -117,7 +117,7 @@ class DockerEnvironments(
             "--memory", settings.memory, "--pids-limit", "4096", "--user", "0:0", "--entrypoint", "/opt/setup/run.sh", base, setup,
         ).directory(root.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start()
         // 서버가 멈추거나 취소를 받아도 닫으면서 지운다.
-        AgentContainer(name, base, process, docker, files, onRemoved = {}).use { container ->
+        AgentContainer(name, base, process, docker, files, startupFiles = emptyList(), onRemoved = {}).use { container ->
             process.outputStream.close()
             val finished: Boolean = container.waitFor(SETUP_LIMIT, cancel)
             if (!finished && cancel.isReceived) return null

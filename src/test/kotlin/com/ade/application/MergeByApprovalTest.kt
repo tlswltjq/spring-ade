@@ -12,7 +12,8 @@ import com.ade.domain.GitHubUnavailableException
 import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeOutlook
 import com.ade.domain.Mergeability
-import com.ade.domain.OutsideReview
+import com.ade.domain.MergeScope
+import com.ade.domain.ReviewMode
 import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.ProjectId
@@ -40,11 +41,38 @@ class MergeByApprovalTest(
     @param:Autowired private val retryTask: RetryTask,
 ) : OutsidePullRequestAppTest() {
     @Test
+    @DisplayName("문서만 자동 병합하면 코드 변경은 리뷰를 통과해도 최종 결정권자의 승인을 기다린다")
+    fun approvesOutsideDocumentScope() {
+        val task = openOwn(scope = MergeScope.DOCUMENTS)
+        track()
+        runNextTask.execute()
+        track(2)
+        assertTrue(state(task).startsWith("HELD") && "승인이 필요" in state(task), state(task))
+        submit(ReviewState.APPROVED)
+        track(3)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("리뷰만 하는 프로젝트는 최종 결정권자가 승인해도 병합하지 않는다")
+    fun onlyReviewsDespiteApproval() {
+        val task = openOwn()
+        chooseReviewMode.execute(viewer, projectId(), ReviewMode.REVIEW)
+        submit(ReviewState.APPROVED)
+        track()
+        runNextTask.execute()
+        track(3)
+        assertTrue(state(task).startsWith("HELD"), state(task))
+        assertFalse(checkNotNull(getTask.execute(task, viewer).autoMerge).awaitsApproval)
+        assertTrue(pullRequests.merged.isEmpty())
+    }
+
+    @Test
     @DisplayName("변경 등급이 높아 보류한 PR에 최종 결정권자가 Approve하면 한 번에 병합하고 병합 승인자로 적는다")
     fun mergesHeldPullRequest() {
         answer("쓰던 방식을 바꾼다.\nGRADE: T3\nVERDICT: MERGE")
         val task: TaskId = openHeld()
-        assertTrue(comments.written.single { "자동 병합하지 않았습니다" in it }.let { "`$me`가 이 PR에 Approve 리뷰를" in it && "Request changes 리뷰에" in it }, comments.written.toString())
+        assertTrue(comments.written.single { "Approve 리뷰를" in it }.let { "`$me`가 이 PR에 Approve 리뷰를" in it && "Request changes 리뷰에" in it }, comments.written.toString())
 
         val review: Remark = submit(ReviewState.APPROVED)
         track(3)
@@ -60,16 +88,16 @@ class MergeByApprovalTest(
     }
 
     @Test
-    @DisplayName("보호 경로를 바꿔 리뷰 없이 보류한 PR은 Approve한 뒤 리뷰를 하고, 통과하면 병합한다. 리뷰가 문제를 적으면 다시 넘긴다")
+    @DisplayName("보호 경로를 바꾼 PR도 먼저 리뷰한다. Approve하면 통과한 리뷰를 다시 하지 않고 병합한다")
     fun reviewsProtectedPath() {
         pullRequests.files = { listOf(ChangedFile("services/payment/Pay.kt", null, removed = false, lines = 2, patch = "+a")) }
         openOwn()
         track(2)
-        assertEquals("1 HELD", "${agentRunner.ran.size} ${rows("select status from auto_merge").single()}")
-        submit(ReviewState.APPROVED)
-        track(2)
         runNextTask.execute()
         track(2)
+        assertEquals("2 HELD", "${agentRunner.ran.size} ${rows("select status from auto_merge").single()}")
+        submit(ReviewState.APPROVED)
+        track(3)
         assertEquals("2 [12 ${commit(12, 1)}]", "${agentRunner.ran.size} ${pullRequests.merged}")
     }
 
@@ -179,6 +207,8 @@ class MergeByApprovalTest(
         openOwn()
         say("이름이 어색해요")
         track(2)
+        runNextTask.execute()
+        track(2)
         assertTrue(state(taskOf(1)).startsWith("HELD 사람이 남긴 의견이 있습니다"), state(taskOf(1)))
         ciRuns.status = { CiStatus.RUNNING }
         submit(ReviewState.APPROVED, "이름은 그대로 둡니다")
@@ -188,9 +218,7 @@ class MergeByApprovalTest(
         assertTrue(state(taskOf(1)).startsWith("HELD 사람이 남긴 의견이 있습니다"), state(taskOf(1)))
 
         submit(ReviewState.APPROVED)
-        track(2)
-        runNextTask.execute()
-        track(2)
+        track(3)
         assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
     }
 
@@ -237,13 +265,13 @@ class MergeByApprovalTest(
         val task: TaskId = openOwn()
         submit(ReviewState.CHANGES_REQUESTED, login = "colleague", association = "COLLABORATOR", id = 99)
         track(3)
-        assertTrue(state(task).startsWith("HELD colleague가 변경을 요청했습니다(Request changes): "), state(task))
-        assertEquals(1, agentRunner.ran.size)
-
-        submit(ReviewState.APPROVED)
-        track(2)
         runNextTask.execute()
         track(2)
+        assertTrue(state(task).startsWith("HELD colleague가 변경을 요청했습니다(Request changes): "), state(task))
+        assertEquals(2, agentRunner.ran.size)
+
+        submit(ReviewState.APPROVED)
+        track(3)
         assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged)
     }
 
@@ -362,10 +390,10 @@ class MergeByApprovalTest(
             change(12) { it }
             track(1)
         }
-        assertEquals(2, comments.written.count { "자동 병합하지 않았습니다" in it }, comments.written.toString())
+        assertEquals(2, comments.written.count { "Approve 리뷰를" in it }, comments.written.toString())
         assertTrue("이전 커밋(${commit(12, 9).take(7)})에 남긴 것이라" in comments.written.last(), comments.written.last())
 
-        chooseOutsideReview.execute(viewer, projectId(), OutsideReview.OFF, "boss")
+        chooseReviewMode.execute(viewer, projectId(), ReviewMode.MERGE, "boss")
         change(12) { it }
         track(2)
         assertTrue("`boss`가 이 PR에 Approve 리뷰를" in comments.written.last() && "ADE의 운영자가" in comments.written.last(), comments.written.last())
@@ -383,12 +411,12 @@ class MergeByApprovalTest(
         track(2)
         push(12, 2)
         answer("동시에 부르면 틀린다.\nVERDICT: HOLD")
-        chooseOutsideReview.execute(viewer, projectId(), OutsideReview.OFF, "boss")
+        chooseReviewMode.execute(viewer, projectId(), ReviewMode.MERGE, "boss")
         track(2)
         runNextTask.execute()
         track(2)
         assertTrue(state(task).startsWith("HELD 리뷰한 에이전트"), state(task))
-        chooseOutsideReview.execute(viewer, projectId(), OutsideReview.OFF, "")
+        chooseReviewMode.execute(viewer, projectId(), ReviewMode.MERGE, "")
         change(12) { it }
         track(3)
         assertEquals("HELD []", "${state(task).substringBefore(' ')} ${pullRequests.merged}")
@@ -425,6 +453,8 @@ class MergeByApprovalTest(
         val review: Remark = submit(ReviewState.CHANGES_REQUESTED, login = "colleague", association = "COLLABORATOR", id = 99)
         comments.remarks += Remark("https://github.com/octo/x/pull/12#discussion_r1", IssueAuthor("colleague", "COLLABORATOR", 99), "이름이 길어요", review.writtenAt, RemarkedLine("src/Name.kt", 3, "+val long = 1"), review.review)
         submit(ReviewState.CHANGES_REQUESTED, "설명이 없어요", login = "other", association = "COLLABORATOR", id = 98)
+        track(2)
+        runNextTask.execute()
         track(2)
         assertEquals("PR_OPENED HELD", "${rows("select status from task").single()} ${rows("select status from auto_merge").single()}")
         post("/ade 동료의 리뷰를 반영해 줘")
@@ -720,7 +750,7 @@ class MergeByApprovalTest(
         submit(ReviewState.APPROVED)
         dismissTask.execute(task, viewer)
         assertEquals(MergeOutlook.HELD, previewAutoMerge.execute(viewer, projectId()).single().outlook)
-        saveAutoMerge.execute(viewer, projectId(), getAutoMerge.execute(viewer, projectId()).copy(enabled = true))
+        saveAutoMerge.execute(viewer, projectId(), getAutoMerge.execute(viewer, projectId()).copy(mode = ReviewMode.MERGE))
         track(3)
         assertEquals("[] CANCELED", "${pullRequests.merged} ${rows("select status from task").single()}")
         assertTrue("이후 최종 결정권자가 새로 Approve하면" in state(task), state(task))
@@ -743,9 +773,9 @@ class MergeByApprovalTest(
         assertEquals(Turn.RETRY, turn(task))
     }
 
-    private fun openOwn(enabled: Boolean = true): TaskId {
+    private fun openOwn(enabled: Boolean = true, scope: MergeScope = MergeScope.SMALL_CHANGES): TaskId {
         val project: Project = testProjects.create(viewer, name = "$me/sample")
-        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = enabled, reviewer = REVIEWER))
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = if (enabled) ReviewMode.MERGE else ReviewMode.OFF, reviewer = REVIEWER, scope = scope))
         pullRequests.open = {
             pulls[12] = Pull(commit(12, 1))
             "https://github.com/$me/sample/pull/12"

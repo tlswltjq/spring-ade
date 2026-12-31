@@ -1,5 +1,8 @@
 # Codex의 설정. /etc/codex에 넣는다. 모델과 prompt는 서버가 실행할 때마다 넘긴다(CodexCliAgentRunner).
+# 자원이 ChatGPT 구독이면 서버가 thread를 만들 때 provider를 chatgpt로 바꾼다.
 model_provider = "ade"
+# 로그인(auth.json)을 CODEX_HOME의 파일로만 읽고 쓴다. 서버의 로그인 폴더와, 서버가 시작할 때 넣는 사본이 그 파일이다(CodexLogins).
+cli_auth_credentials_store = "file"
 # 물어볼 사람이 없다. 명령은 requirements.toml의 hook이 막는다.
 approval_policy = "never"
 # Codex의 sandbox는 권한을 뺀 container 안에서 켜지지 않는다. 경계는 container와 proxy다.
@@ -17,6 +20,16 @@ env_key = "CODEX_API_KEY"
 wire_api = "responses"
 supports_websockets = false
 # 잠깐의 요청 제한(429)을 기다린다. 간격은 갈수록 길어진다.
+stream_max_retries = 10
+
+# 서버에서 `codex login`으로 로그인한 ChatGPT 구독으로 부른다. key 대신 로그인의 접근 token을 보낸다.
+# Codex가 ChatGPT로 로그인했을 때 스스로 고르는 주소와 같다. 따로 적어 두어야 API key의 provider와 같은 조건(HTTP, 다시 시도하는 횟수)으로 돈다.
+[model_providers.chatgpt]
+name = "ChatGPT"
+base_url = "https://chatgpt.com/backend-api/codex"
+requires_openai_auth = true
+wire_api = "responses"
+supports_websockets = false
 stream_max_retries = 10
 
 # 대상 저장소의 .codex/config.toml(MCP 서버, 환경 변수, hook)을 쓰지 않는다. 적지 않으면 app-server가 폴더를 믿고 적용한다.

@@ -19,8 +19,11 @@ import com.ade.testAssignment
 import com.ade.testAttempt
 import com.ade.testResource
 import java.math.BigDecimal
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
@@ -40,6 +43,18 @@ class CodexCliAgentRunnerTest(
     @param:TempDir private val directory: Path,
 ) {
     private val launcher = LocalLauncher()
+
+    // 서버에서 로그인한 폴더. 구독으로 실행하는 테스트가 auth.json을 쓴다.
+    private val loginDirectory: Path = Files.createTempDirectory("ade-codex-login")
+    private var refreshes = 0
+    private val logins = CodexLogins(
+        mapOf("resource" to loginDirectory),
+        refresher = {
+            refreshes++
+            throw IllegalStateException("갱신할 수 없다")
+        },
+        Clock.systemUTC(),
+    )
     private val runner = runner(launcher)
 
     @Test
@@ -69,6 +84,102 @@ class CodexCliAgentRunnerTest(
         val started: LocalLauncher.Started = launcher.started.single()
         assertEquals(listOf("codex", "app-server"), started.command)
         assertEquals(mapOf("CODEX_API_KEY" to KEY, "ADE_ALLOWED_TOOLS" to "Read\nEdit\nBash(./gradlew *)"), started.environment)
+        assertNull(started.startupFiles)
+    }
+
+    @Test
+    @DisplayName("ChatGPT 구독이면 key 대신 접근 token만 든 로그인 파일을 넣고, 모델을 부르기 전에 지운다")
+    fun passesLoginForSubscription() {
+        val access: String = testCodexToken(Instant.now().plus(Duration.ofDays(5)))
+        writeTestCodexLogin(loginDirectory, access, refreshToken = REFRESH_TOKEN)
+
+        val result: AgentResult = run("login", resource = ResourceType.CODEX_SUBSCRIPTION)
+
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        // 가짜 codex가 turn을 시작한 뒤에 본 것이다. provider를 chatgpt로 바꾸지 않았으면 thread를 만들지 못한다.
+        assertEquals("file=gone refresh=[] account=acct_test", result.finalResponse)
+        assertTrue(result.agentStarted)
+        val started: LocalLauncher.Started = launcher.started.single()
+        assertEquals(mapOf("ADE_ALLOWED_TOOLS" to "Read\nEdit\nBash(./gradlew *)"), started.environment)
+        val files: StartupFiles = started.startupFiles!!
+        assertEquals("/home/agent/.codex [auth.json]", "${files.directory} ${files.files.keys}")
+        assertTrue(access in files.files.getValue("auth.json") && REFRESH_TOKEN !in files.files.getValue("auth.json"))
+        assertEquals(0, refreshes)
+    }
+
+    @Test
+    @DisplayName("로그인하지 않았거나 만료된 로그인을 갱신하지 못했으면 띄우지 않고, 다시 로그인하라는 이유를 남긴다")
+    fun doesNotStartWithoutLogin() {
+        val missing: AgentResult = run("success", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals("FAILED ChatGPT 로그인이 없습니다. ${CodexLogins.LOGIN_AGAIN}", "${missing.outcome} ${missing.failureReason}")
+
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().minus(Duration.ofHours(1))))
+        val expired: AgentResult = run("success", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals("FAILED ChatGPT 로그인이 만료됐고 갱신하지 못했습니다. ${CodexLogins.LOGIN_AGAIN}", "${expired.outcome} ${expired.failureReason}")
+
+        assertEquals(1, refreshes)
+        assertFalse(missing.agentStarted || expired.agentStarted)
+        assertTrue(launcher.started.isEmpty())
+    }
+
+    @Test
+    @DisplayName("로그인 파일을 지우지 못했으면 모델을 부르지 않는다")
+    fun doesNotCallModelWhenLoginFileRemains() {
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().plus(Duration.ofDays(5))))
+        launcher.removalFails = true
+
+        val result: AgentResult = run("success", resource = ResourceType.CODEX_SUBSCRIPTION)
+
+        assertEquals("FAILED 에이전트가 오류로 끝났습니다: 시작할 때 넣은 로그인 파일을 지우지 못해 모델을 부르지 않았습니다.", "${result.outcome} ${result.failureReason}")
+        assertFalse(result.agentStarted)
+        assertFalse(directory.resolve("fake-codex.txt").exists())
+    }
+
+    @Test
+    @DisplayName("구독의 한도를 읽는다. 한도에 걸리면 초기화 시각과 함께 알린다. API key로 실행할 때의 요청 제한은 한도로 보지 않는다")
+    fun readsSubscriptionQuotas() {
+        writeTestCodexLogin(loginDirectory, testCodexToken(Instant.now().plus(Duration.ofDays(5))))
+        fun quotas(result: AgentResult): List<String> = result.quotas.map { "${it.window} ${it.firstUtilization?.toPlainString()}~${it.lastUtilization?.toPlainString()} ${it.resetsAt?.epochSecond}" }
+
+        val result: AgentResult = run("quota", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(AgentOutcome.SUCCEEDED, result.outcome, result.failureReason)
+        assertEquals(
+            listOf("five_hour 0.43~0.47 1900000000", "seven_day 0.95~0.95 1900500000", "60_minutes_codex_other 0.05~0.05 1900000300", "secondary_codex_other 0.01~0.01 null"),
+            quotas(result),
+        )
+
+        val limited: AgentResult = run("quota-limit", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals("LIMIT_EXCEEDED 사용 한도에 걸렸습니다: You have hit your usage limit", "${limited.outcome} ${limited.failureReason}")
+        assertEquals(listOf("five_hour 1.00~1.00 1900000000"), quotas(limited))
+
+        assertEquals(emptyList<String>(), quotas(run("quota")))
+
+        // 범위를 벗어난 값은 DB에 적을 수 있는 범위로 맞추고, 읽을 수 없는 값은 모르는 것으로 둔다. 실행은 그대로 끝난다.
+        val odd: AgentResult = run("quota-odd", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(AgentOutcome.SUCCEEDED, odd.outcome, odd.failureReason)
+        assertEquals(
+            listOf("five_hour 1.00~1.00 null", "seven_day 0.00~0.00 null", "primary_codex_${"x".repeat(36)} null~null null", "15_minutes 0.333333~0.333333 null"),
+            quotas(odd),
+        )
+    }
+
+    @Test
+    @DisplayName("구독으로 실행하다 로그인이 거절되면 다시 로그인하라고 알린다. 응답에 섞인 접근 token은 가린다")
+    fun reportsRejectedLogin() {
+        val access: String = testCodexToken(Instant.now().plus(Duration.ofDays(5)))
+        writeTestCodexLogin(loginDirectory, access)
+
+        // 실제 CLI는 로그인 파일이 없으면 다시 시도하지 않고 끝낸다. 다시 시도하면서 알릴 때도 같은 말로 알린다.
+        val rejected: AgentResult = run("login-rejected", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals(
+            "FAILED ChatGPT 로그인이 거절됐습니다. ${CodexLogins.LOGIN_AGAIN} 거절한 이유: Your access token could not be refreshed. Please sign in again.",
+            "${rejected.outcome} ${rejected.failureReason}",
+        )
+        assertTrue(rejected.usage!!.complete)
+        val retried: AgentResult = run("wrong-key", resource = ResourceType.CODEX_SUBSCRIPTION)
+        assertEquals("FAILED ChatGPT 로그인이 거절됐습니다. ${CodexLogins.LOGIN_AGAIN} 거절한 이유: unexpected status 401", "${retried.outcome} ${retried.failureReason}")
+
+        assertEquals("key는 ${access.substringBefore('.')}.***다", run("leak", resource = ResourceType.CODEX_SUBSCRIPTION).finalResponse)
     }
 
     @Test
@@ -81,7 +192,7 @@ class CodexCliAgentRunnerTest(
     @DisplayName("띄우지 못했으면 AgentNotStartedException이다. turn을 시작하지 못했거나 가격이 없으면 시작하지 않은 것으로 돌려준다")
     fun tellsWhenAgentDidNotStart() {
         val failing = object : AgentLauncher {
-            override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>): RunningAgent =
+            override fun start(owner: ContainerOwner, workspace: Workspace, runtime: AgentRuntime, command: List<String>, environment: Map<String, String>, startupFiles: StartupFiles?): RunningAgent =
                 throw IllegalStateException("image가 없다")
         }
         assertThrows(AgentNotStartedException::class.java) { runner(failing).run(job("success")) }
@@ -254,7 +365,8 @@ class CodexCliAgentRunnerTest(
         model: String = MODEL,
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
-    ): AgentResult = runner.run(job(scenario + more, role, model, timeLimit, cancel))
+        resource: ResourceType = ResourceType.OPENAI_API_KEY,
+    ): AgentResult = runner.run(job(scenario + more, role, model, timeLimit, cancel, resource))
 
     private fun job(
         scenario: String,
@@ -262,11 +374,12 @@ class CodexCliAgentRunnerTest(
         model: String = MODEL,
         timeLimit: Duration = Duration.ofSeconds(30),
         cancel: CancelSignal = CancelSignal(),
+        resource: ResourceType = ResourceType.OPENAI_API_KEY,
     ): AgentJob {
         val agent = testAgent(model, role = role, allowedTools = listOf("Read", "Edit", "Bash(./gradlew *)"), timeLimit = timeLimit, executor = AgentExecutor.CODEX_CLI)
         return AgentJob(
             testAttempt(),
-            testAssignment(agent, testResource(ResourceType.OPENAI_API_KEY)),
+            testAssignment(agent, testResource(resource)),
             Workspace(directory, "ade/task-tsk_1", directory),
             testRuntime("some-image"),
             "fake-codex: $scenario",
@@ -277,11 +390,12 @@ class CodexCliAgentRunnerTest(
     private fun runner(launcher: AgentLauncher): CodexCliAgentRunner {
         val price = ModelPrice(input = BigDecimal("2"), output = BigDecimal("10"), cacheRead = BigDecimal("0.10"), cacheWrite = BigDecimal("2.50"))
         val prices = ModelPrices(mapOf(MODEL to price, "unknown-to-codex" to price))
-        return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to KEY)), prices, JsonMapper.builder().build(), grace = Duration.ofMillis(500))
+        return CodexCliAgentRunner(launcher, ResourceCredentials(mapOf("resource" to KEY), logins), prices, JsonMapper.builder().build(), logins, grace = Duration.ofMillis(500))
     }
 
     companion object {
         private const val KEY = "secret-key"
+        private val REFRESH_TOKEN = "refresh-token-" + "r".repeat(40)
         private const val MODEL = "gpt-6.2-sol"
     }
 }

@@ -26,7 +26,7 @@ class OutsidePullRequestMerger(
             // CI가 없으면 합쳐도 새로 알 수 있는 것이 없다. 충돌하지 않는 것은 GitHub가 보았다.
             if (base.behind > 0 && pullRequest.ciStatus != null) return@run mergeSender.updateBranch(this)
             autoMergeJudge.findBaseProblem(this, base)
-                ?: mergeSender.merge(this, pullRequestWriter.outsideMergeMessage(task, (review?.cause as? FixCause.MergeReview)?.reviewer, decision), decision) { it.outside == OutsideReview.MERGE && it.version == policy.version }
+                ?: mergeSender.merge(this, pullRequestWriter.outsideMergeMessage(task, (review?.cause as? FixCause.MergeReview)?.reviewer, decision), decision) { it.modeOf(task) == ReviewMode.MERGE && it.version == policy.version }
         }
         when (obstacle) {
             null -> null
@@ -65,7 +65,7 @@ class OutsidePullRequestMerger(
     // 병합한다고 답한 사람이 물을 때 듣지 못한 것. 그 뒤에 규칙을 바꿨거나 CI가 사라졌다.
     fun findNews(candidate: MergeCandidate, decision: Inquiry): String? {
         if (candidate.pullRequest.ciStatus == null && OutsideAsking.WITHOUT_CI !in decision.told) return "${decision.answerName} 이후 올라온 커밋에는 실행된 CI가 없습니다."
-        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { decision.told.containsAll(it.keys) }
+        val problems: List<RuleProblem> = outsideChanges.findRuleProblems(candidate).filterNot { it.keys == AutoMergeRules.SCOPE || decision.told.containsAll(it.keys) }
         return if (problems.isEmpty()) null else "${decision.answerName} 이후 자동 병합 규칙을 벗어난 항목이 새로 확인됐습니다. ${problems.describe()}"
     }
 

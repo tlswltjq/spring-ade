@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
 // 밖에서 연 PR(ADE의 작업이 열지 않은 것)을 찾아 작업(TaskKind.REVIEW)을 하나씩 붙인다. 그 뒤에는 ADE가 연 PR과 함께 PullRequestTracker가 읽고, 판정은 OutsidePullRequestReviewer가 한다.
-// 맡기로 정한 프로젝트(OutsideReview)에서, 프로젝트의 기준 branch로 보낸 PR만 본다.
+// PR을 리뷰하는 프로젝트(ReviewMode)에서, 프로젝트의 기준 branch로 보낸 PR만 본다.
 @Component
 @ConditionalOnWorker
 class OutsidePullRequestFinder(
@@ -31,7 +31,7 @@ class OutsidePullRequestFinder(
 
     fun find() = projectCatalog.findReady().forEach { repository ->
         try {
-            if (repository.projectId != null && autoMergeRepository.findPolicy(repository.projectId).outside != OutsideReview.OFF) find(repository)
+            if (repository.projectId != null && autoMergeRepository.findPolicy(repository.projectId).mode != ReviewMode.OFF) find(repository)
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
