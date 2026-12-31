@@ -480,10 +480,17 @@ class TaskMigrationTest(
                     "values ('prj_9', false, 'REVIEW', 'reviewer', 'SQUASH', 10, 100, 'old', 0, '2026-01-01')",
             ).update()
 
+            // 병합을 계속 맡기는 두 프로젝트 중 한 곳만 V62에서 자동 병합 범위를 넓혔다.
+            jdbcClient.sql("update project_auto_merge set scope = 'SMALL_CHANGES' where enabled and outside = 'MERGE' and goal_only").update()
+
             flyway("latest").migrate()
 
             assertEquals(modes.values + "REVIEW", jdbcClient.sql("select mode from project_auto_merge order by project_id").query(String::class.java).list())
             assertEquals(modes.keys.map { "${if (it.split(' ')[1] == "true") 1 else 0} 4" } + "0 0", jdbcClient.sql("select concat_ws(' ', goal_only, version) from project_auto_merge order by project_id").query(String::class.java).list())
+            assertEquals(
+                listOf("DOCUMENTS", "SMALL_CHANGES"),
+                jdbcClient.sql("select scope from project_auto_merge where mode = 'MERGE' order by goal_only").query(String::class.java).list(),
+            )
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()
