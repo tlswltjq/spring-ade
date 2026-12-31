@@ -150,7 +150,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 - **언제 일하나.** `GoalGate`가 정한다. Goal이 `ACTIVE`나 `ASKING`일 때만 꺼내고, 고치기와 리뷰를 시작하고, 병합한다. 지시가 바뀐 동안(`goal.revising_since`)에는 나누는 작업만 한다. 사람이 PR의 댓글로 시킨 것은 Goal이 멈췄어도, 금액이 남지 않았어도 한다. 꺼내는 SQL의 조건은 `TaskSql.GOAL_READY`이고, 바꾸는 트랜잭션의 끝에서 Goal을 잠그고 다시 본다.
 - **얼마까지 쓰나.** `GoalSpending`이 그 Goal의 모든 시도를 더한다. 실행 중이거나 얼마를 썼는지 모르는 시도는 쓸 수 있던 금액(`task_attempt.limit_usd`)만큼 쓴 것으로 센다. 시도에는 작업과 Goal 가운데 적게 남은 만큼만 준다. 1달러가 남지 않으면 작업을 실패로 끝내지 않고 `QUEUED`로 둔다.
 - **충돌하면.** `ConflictFixStarter`가 스스로 풀기 시작한다. commit마다 한 번이고, 사람이 마지막으로 시킨 뒤로 `ade.worker.max-fixes`번까지다. 스스로 병합하는 프로젝트면 앞의 PR이 병합되기를 기다렸다가, [병합할 차례](#스스로-병합할-때)를 잡고 푼다. 푸는 사이에 다른 Goal의 PR이 병합되면 또 충돌하기 때문이다.
-- **자동 병합.** `GoalAutoMerge`가 사람이 한 번도 정하지 않은 프로젝트에서만 켠다. 이때는 Goal의 PR만 병합한다(`goal_only`). 규칙의 다른 것을 고치거나 껐다 켜도 그대로이고, 사람이 "병합할 PR"을 바꾸면 모든 PR의 규칙이 된다. 켤지는 `AutoMergeReader.turnsOnForGoals`가, 리뷰를 맡길 에이전트가 있는지는 `MergeReviewerChooser`가 정한다. 지시를 적는 화면도 이 둘을 보고(`GoalReader.readBoard`) 스스로 병합할지를 미리 말한다.
+- **자동 병합.** 목표를 시작해도 자동 병합의 설정은 바꾸지 않는다. 목표의 PR도 다른 PR과 같은 기준으로 병합하거나 사람에게 넘긴다. 규칙의 `goal_only`는 목표의 PR만 병합하도록 사람이 고르는 것이다. 지시를 적는 화면은 어디까지 스스로 병합할지를 미리 말한다(`GoalReader.readBoard`).
 
 ### 스스로 병합할 때
 
@@ -165,7 +165,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | 3 | 사람만 풀 수 있는 파일의 규칙(`AutoMergeRules.findBlocker`), 사람이 남긴 의견 | 넘긴다 |
 | 4 | 기준 branch보다 뒤처졌는지 | GitHub에 합치게 하고 새 commit의 CI를 기다린다. 10분이 지나도 합쳐지지 않으면 넘긴다 |
 | 5 | 기준 branch의 CI | 끝나거나 고쳐질 때까지 기다린다 |
-| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 고칠 것만 있으면(`RETURNED`) `FixCause.Findings`로 한 번 고친다. 고치면 commit이 바뀌므로 4보다 먼저 시작한다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 통과했어도 등급이 T3이나 T4면 넘긴다([아래](#등급과-심층-리뷰)) |
+| 6 | 지금 commit의 리뷰 | 없으면 `FixCause.MergeReview`로 시작한다. 리뷰어를 띄우기 전에 서버가 검증한다. 리뷰어가 넘겼으면 넘긴다. 고칠 것만 있으면(`RETURNED`) `FixCause.Findings`로 한 번 고친다. 고치면 commit이 바뀌므로 4보다 먼저 시작한다. 끝내지 못했으면 5분 뒤 한 번 더 하고, 또 그러면 넘긴다. 서버가 기준 branch를 합치거나 충돌을 풀어 commit이 바뀌어도 이어 센다. 통과했어도 등급이 T3이나 T4거나 자동 병합 범위를 벗어났으면 넘긴다([아래](#등급과-심층-리뷰)) |
 | 7 | 심층 리뷰로 풀 수 있는 규칙(`AutoMergeRules.findDoubt`) | 심층 리뷰를 6처럼 한 번 더 한다. 이미 한 결과는 4보다 먼저 본다 |
 | 8 | 병합 | GitHub가 거절하면 넘긴다. commit이 바뀌었으면 처음부터 다시 본다 |
 
@@ -204,9 +204,9 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 
 | 등급 | 뜻 | 통과하면 |
 | --- | --- | --- |
-| T1 | 설계 변경 없는 수정. 문서와 테스트, 동작이 그대로인 정리도 든다 | 이어 간다 |
-| T2 | 소규모 기능 추가. 있던 동작은 그대로다 | 이어 간다 |
-| T3 | 기존 사용 방식 변경 | 사람에게 넘기거나 최종 결정권자에게 묻는다. `ade` 라벨로 승인했으면 이어 간다 |
+| T1 | 설계 변경 없는 수정. 문서와 테스트, 동작이 그대로인 정리도 든다 | 자동 병합 범위에 들면 이어 간다 |
+| T2 | 소규모 기능 추가. 있던 동작은 그대로다 | 자동 병합 범위가 "T1, T2까지"면 이어 간다 |
+| T3 | 기존 사용 방식 변경 | 사람에게 넘기거나 최종 결정권자에게 묻는다 |
 | T4 | 새로운 개념 도입 | T3과 같다 |
 
 규칙에 걸린 PR은 까닭에 따라 둘로 나눈다. 두 까닭이 함께 있으면 심층 리뷰 없이 바로 사람에게 간다.
@@ -218,7 +218,9 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 
 - 등급은 마지막 줄 바로 앞줄에 정해 둔 글(`GRADE: T1`)로 적은 것만 읽는다(`MergeVerdict`). 앞의 번호나 굵은 글씨, 뒤의 괄호는 봐주고, 여럿 적었으면 높은 쪽이다. 모양이 달라도 T3이나 T4라고 적었으면 그것으로 본다. 다시 물어 낮은 등급을 받지 않는다. 그래도 등급 없이 통과시켰으면 끝내지 못한 리뷰로 보고, 그 글을 다음 리뷰어에게 보이며 한 번 더 한다. `task_fix.grade`가 비어 있는 옛 통과도 치지 않고 다시 리뷰한다.
 - 코드는 통과했지만 등급이 높은 리뷰는 `ESCALATED`로 적는다. `APPROVED`로 두면 사람이 PR에 묻기만 해도 다시 리뷰해, 이번에 낮은 등급이 나오면 사람 없이 병합된다. 리뷰어가 넘긴 것(`HELD`)처럼 그 commit에서는 다시 묻지 않고(`TaskFix.isReviewHeld`), 코드가 바뀌면 앞의 등급과 까닭을 다음 리뷰어에게 알린다. 등급이 높다고 넘긴 것은 그 등급까지 알고 하는 사람의 답으로 풀린다.
-- 목표의 PR은 등급이 높아도 넘기지 않고 적기만 한다(`MergeReviewRecorder`). 사람이 목표로 시킨 일이라 다시 물으면 목표가 PR마다 멈춘다. 리뷰어가 넘긴 것(`HELD`)과 보호 경로는 목표의 PR이어도 그대로 넘긴다.
+- 자동 병합 범위는 `AutoMergePolicy.scope`이고 ADE가 연 PR과 외부 PR에 함께 쓴다. 등급과 파일을 모두 본다(`AutoMergeRules.findOutOfScope`). 리뷰어가 코드를 바꾼 PR에 T1을 매겨도 "문서만"이면 병합하지 않는다. 무엇이 주석인지는 파일의 이름으로 알 수 없어, 주석만 바꾼 코드 파일도 문서로 보지 않는다.
+- 범위를 벗어난 PR도 리뷰를 마친 뒤에 넘긴다. 사람이 리뷰한 글을 보고 정하게 하고, 고칠 것이 있으면 먼저 고치게 하려는 것이다. 사람이 읽을 PR이라 리뷰를 통과한 뒤에 심층 리뷰를 하거나 기준 branch를 다시 합치지는 않는다.
+- 목표나 `ade` 라벨로 맡긴 일이어도 병합은 같은 기준으로 넘긴다. 일을 맡길 때는 코드가 어떻게 바뀔지 보지 못했다. 라벨을 붙인 사람이 본 등급(`issue_assignment.grade`)은 기록으로만 남긴다.
 - 심층 리뷰도 `FixCause.MergeReview`다. 걸린 까닭(`deepFor`)이 있으면 심층 리뷰고, 예약과 취소와 복구, 검증, 비용의 상한이 첫 리뷰와 같다. 같은 리뷰어를 새로 띄우고, 앞의 리뷰를 보이며 놓친 것을 찾게 한다(`MergeReviewPromptWriter.writeDeep`). 고칠 것이나 넘길 까닭이 나오면 첫 리뷰에서 나온 것과 똑같이 한다. 등급도 새로 매기고, 마지막에 통과시킨 리뷰의 것을 쓴다.
 - 통과는 같은 깊이의 것만 치고, 넘기거나 지적한 것은 어느 쪽의 것이든 친다. 끝내지 못했으면 그 깊이만 한 번 더 하지만, 횟수는 첫 리뷰와 이어 센다. 따로 세면 가끔 실패하는 PR이 두 번 실패하고도 병합된다. commit이 바뀌면 첫 리뷰부터 다시 한다.
 - 심층 리뷰를 시작한 commit은 규칙을 고쳐 크기에 걸리지 않게 되어도 심층 리뷰를 마쳐야 한다(`AutoMergeJudge.findDoubt`). 규칙을 올리면 심층 리뷰에서 넘긴 것이 사라지는 것을 막는다.
@@ -499,9 +501,9 @@ flowchart LR
    분류하다가 물은 질문이나 그 답이 라벨보다 나중이면, 라벨을 붙인 사람은 그것을 보지 못한 것이다. 그래서 답을 반영해 다시 분류한 결과가 "작업 필요"일 때만 시작하고, 아니면 이유를 적고 라벨을 다시 붙여 달라고 한다(`LaterDecision`). 질문을 보고 붙인 라벨이면 바로 시작하고 질문은 취소한다.
 4. 작성자에게 쓰기 권한이 없으면 라벨을 붙인 뒤에 수정했는지 확인하고, 그때의 제목과 본문을 작업과 함께 저장한다. 그 뒤로 `HttpIssueReader`는 그 작업에 GitHub의 글 대신 저장한 글을 돌려주고, `IssueTitles`는 커밋과 PR에 저장한 제목을 쓴다. 본문은 GitHub가 화면에 보이는 글만 뽑은 `bodyText`이다. 원문에서 숨은 글을 직접 찾아 빼면 GitHub와 다르게 해석하는 곳마다 빠져나간다. 작성자의 댓글, 분류 결과 댓글, 본문이 가리키는 이슈는 승인한 뒤에 작성자가 바꿀 수 있어 넣지 않는다. REST API는 본문을 언제 고쳤는지 알려 주지 않아 이것만 GraphQL로 읽는다.
 5. `TriageLabeler`는 설정이 `AUTO`이면 분류가 끝난 작은 이슈에 `ade` 라벨을 붙인다. 작업은 위와 같은 길로 시작한다. 이미 맡긴 작업이 있거나 라벨을 뗀 기록이 있으면 붙이지 않는다. ADE가 등록한 이슈도 분류해서 시작하되, 두 단계 이상 떨어진 것(`FiledIssue.mayStartAlone`)과, 쓰기 권한이 없는 사람의 이슈를 처리하다 발견한 것은 사람이 붙인다. 화면에서 직접 맡긴 작업에는 라벨로 승인한 글이 없어, 발견한 작업의 이슈를 누가 썼는지 다시 확인한다.
-6. 사람이 화면에서 다시 시도한 작업은 라벨에서 푼다(`released_at`). 그 뒤로는 라벨을 떼도 취소하지 않고, 라벨로 승인한 등급도 쓰지 않는다.
+6. 사람이 화면에서 다시 시도한 작업은 라벨에서 푼다(`released_at`). 그 뒤로는 라벨을 떼도 취소하지 않는다.
 
-`GradeApprovals`는 라벨을 붙인 사람이 본 등급까지를 승인한 것으로 보고, 병합 전 리뷰의 등급이 그 이하이면 사람에게 다시 묻지 않게 한다.
+라벨은 작업을 시작해도 된다는 승인이다. PR을 병합할지는 라벨과 상관없이 [같은 기준](#등급과-심층-리뷰)으로 정한다.
 
 ## 프로젝트의 등록과 확인
 
@@ -682,11 +684,11 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 지시를 바꾸면 하던 이슈를 모두 멈추지 않고, 이어 갈지 그만둘지 나누는 agent가 정한다. 그만둔 PR은 서버가 닫고, 병합한 것은 되돌리지 않는다. 20번까지 바꾼다 ([#289](https://github.com/tlswltjq/spring-ade/issues/289)) | 맞는 일까지 그만두거나, 어긋난 일을 이어 갈 때 | 하는 말은 `GoalPlanPromptWriter.stops`, 횟수는 `GoalReviser` | 낮다 |
 | 작업 중에 발견한, 맡은 일과 관계없는 문제는 고치지 않고 GitHub 이슈로 등록한다. 작업 하나에서 3개까지이고, 제목이 같은 열린 이슈가 있으면 등록하지 않는다 ([#360](https://github.com/tlswltjq/spring-ade/issues/360)) | 등록된 이슈의 대부분을 그냥 닫거나, 제목만 다른 이슈가 자주 겹칠 때 | 기준은 `FindingPromptWriter`, 개수는 `FindingRecorder` | 낮다 |
 | 이슈에서 목표를 시작하면 그 이슈를 그대로 쓰고, 지시는 시작할 때의 글로 고정한다. 운영자가 쓴 이슈만 받고, 멈추면 이슈를 열어 둔다 ([#302](https://github.com/tlswltjq/spring-ade/issues/302)) | 본문을 고치면 따라 바뀌기를 바라거나, 남이 쓴 이슈도 맡기고 싶을 때 | `GoalIssueStarter`, 닫는 것은 `Goal.closesIssue` | 낮다 |
-| 자동 병합을 한 번도 정하지 않은 프로젝트에서 지시를 시작하면, 그 지시의 PR만 스스로 병합한다 ([#210](https://github.com/tlswltjq/spring-ade/issues/210)) | 지시로 만든 PR도 사람이 병합하고 싶을 때 | 프로젝트의 자동 병합 화면에서 끈다. 기본값은 `GoalAutoMerge` | 낮다. 사람이 볼 PR이 는다 |
+| 자동 병합 범위의 기본값은 문서 파일만 바꾼 T1이다. 목표를 시작해도 자동 병합을 켜지 않는다 ([#377](https://github.com/tlswltjq/spring-ade/issues/377)) | 리뷰를 믿을 만해 사람이 승인하는 PR을 줄이고 싶을 때 | 프로젝트의 자동 병합 화면. 기본값은 `MergeScope`, 문서로 보는 파일은 `AutoMergeRules` | 설정 |
 | agent는 맡은 일 하나에서 3번까지 사람에게 묻고, 답을 끝없이 기다린다. 다 쓰고도 정하지 못했으면 `FAILED`다. 답을 듣고 이어 하는 것도 작업 하나의 금액에 넣는다 ([#212](https://github.com/tlswltjq/spring-ade/issues/212)) | 너무 자주 묻거나, 물어야 할 것을 스스로 정할 때 | 횟수는 `ade.worker.max-questions`, 묻는 기준은 `PromptWriter`. 세는 곳은 `InquiryRepository.countAsked` | 설정 |
 | 외부 PR은 CI를 통과한 commit마다 한 번 리뷰한다. fork에서 보낸 것은 보지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323)) | 조금씩 자주 push해 리뷰의 비용이 많이 들거나, 공개 저장소에서 남의 기여를 받을 때 | 때는 `OutsidePullRequestReviewer.judge`, 고르는 것은 `OutsidePullRequestFinder.mayReview` | 낮다. fork는 누구나 비용을 쓰게 할 수 있어 막을 것을 먼저 정해야 한다 |
 | 외부 PR에서 사람이 정할 것은 최종 결정권자 한 사람이 정한다. 정하지 않으면 저장소의 주인이고, 한 번의 답으로 병합한다 ([#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 여럿이 승인해야 하거나, 폴더마다 정하는 사람이 다를 때 | 누구인지는 `DecisionMakers`, 언제 묻는지는 `OutsidePullRequestReviewer.judge`와 `approve` | 보통. 답할 사람을 여럿 두려면 `inquiry.decider`를 바꿔야 한다 |
-| T3과 T4는 코드가 맞아도 사람이 정하고, 목표의 PR과 `ade` 라벨로 그 등급까지 승인한 이슈의 PR은 등급만 적고 병합한다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327)) | 사람에게 오는 PR이 대부분 그대로 병합되거나, 목표의 PR이 뜻과 다르게 바뀌어 들어갈 때 | 가르는 선은 `MergeGrade.needsPerson`, 예외는 `MergeReviewRecorder`와 `GradeApprovals` | 낮다 |
+| T3과 T4는 코드가 맞아도 사람이 정한다. 목표의 PR과 `ade` 라벨로 맡긴 이슈의 PR도 같다 ([#327](https://github.com/tlswltjq/spring-ade/issues/327), [#377](https://github.com/tlswltjq/spring-ade/issues/377)) | 사람에게 오는 PR이 대부분 그대로 병합될 때 | 가르는 선은 `MergeGrade.needsPerson` | 낮다 |
 | 자동 병합은 파일 10개, 300줄까지이고, 넘으면 심층 리뷰를 한 번 더 한다. 어떤 파일을 사람에게 넘길지는 이름으로 가린다. 켜는 것은 사람이 저장소마다 정한다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 넘어오는 PR이 너무 많거나, 병합한 것에서 문제가 자주 날 때 | 프로젝트의 자동 병합 화면. 기본값은 `AutoMergePolicy.DEFAULT` | 설정 |
 | 스스로 병합한 뒤 기준 branch의 CI가 실패하면 그 프로젝트의 자동 병합만 멈추고 롤백 PR을 연다. 롤백 PR은 병합하지 않는다 ([#196](https://github.com/tlswltjq/spring-ade/issues/196)) | 우연한 실패로 자주 멈추거나, 되돌리는 것까지 맡기고 싶을 때 | `MergeWatcher`. 기다리는 시간은 그 아래의 상수 | 낮다 |
 | 이슈 자동 분류는 프로젝트마다 24시간에 30개까지, 이슈 하나에 추정 0.50달러까지다. 외부인의 이슈는 그 절반까지만 쓴다. 중복이거나 필요 없는 이슈로 판단해도 닫지 않는다 ([#357](https://github.com/tlswltjq/spring-ade/issues/357)) | 이슈가 많이 등록되어 분류가 밀리거나, 분류 결과를 믿을 만해 이슈까지 닫게 하고 싶을 때 | 하루 상한은 설정 `ade.triage.per-day`, 나머지는 `TriageClaimer`, `TriageLimits`, `TriageLabeler` | 작음 |

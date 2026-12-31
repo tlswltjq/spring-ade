@@ -264,7 +264,8 @@ class TaskMigrationTest(
             )
             assertEquals(1, jdbcClient.sql("select count(*) from task_attempt where limit_usd is null").query(Int::class.java).single())
             assertEquals("CI,REVIEW,MERGE_REVIEW", jdbcClient.sql("select group_concat(kind order by fix_number) from task_fix").query(String::class.java).single())
-            assertEquals("1 0 3", jdbcClient.sql("select concat_ws(' ', enabled, goal_only, version) from project_auto_merge").query(String::class.java).single())
+            // 이미 켠 프로젝트도 문서만 스스로 병합한다.
+            assertEquals("1 0 DOCUMENTS 3", jdbcClient.sql("select concat_ws(' ', enabled, goal_only, scope, version) from project_auto_merge").query(String::class.java).single())
         } finally {
             flyway("latest").clean()
             flyway("latest").migrate()

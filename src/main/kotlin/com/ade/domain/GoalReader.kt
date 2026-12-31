@@ -14,7 +14,6 @@ class GoalReader(
     private val goalQuestions: GoalQuestions,
     private val goalSpending: GoalSpending,
     private val autoMergeReader: AutoMergeReader,
-    private val mergeReviewerChooser: MergeReviewerChooser,
     private val taskSummaryReader: TaskSummaryReader,
     private val taskReader: TaskReader,
     private val waitReader: WaitReader,
@@ -35,8 +34,7 @@ class GoalReader(
         val policy: AutoMergePolicy = autoMergeReader.readPolicy(project)
         return GoalBoard(
             ongoing.map { toView(project, it) }, ended.take(MAX_ENDED).map { toView(project, it) }, limits,
-            // 한 번도 정하지 않은 프로젝트면 시작할 때 켠다(GoalAutoMerge). 리뷰를 맡길 에이전트가 없으면 켜지지 않는다.
-            willMerge = policy.enabled || (autoMergeReader.turnsOnForGoals(project, policy) && mergeReviewerChooser.findProblem(project, policy) == null), isHalted = policy.haltedReason != null,
+            merging = policy.scope.takeIf { policy.enabled }, isHalted = policy.haltedReason != null,
         )
     }
 
@@ -75,8 +73,8 @@ class GoalBoard(
     val ended: List<GoalView>,
     // 새로 시작하는 Goal이 쓸 수 있는 양.
     val limits: GoalLimits,
-    // 새로 시작하는 Goal의 PR을 서버가 스스로 병합할지.
-    val willMerge: Boolean,
+    // 새로 시작하는 Goal의 PR을 서버가 어디까지 스스로 병합할지. 꺼져 있으면 없다.
+    val merging: MergeScope?,
     // 병합한 뒤에 문제가 있어 서버가 자동 병합을 멈췄는지.
     val isHalted: Boolean,
 )

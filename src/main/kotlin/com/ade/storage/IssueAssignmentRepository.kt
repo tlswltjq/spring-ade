@@ -77,7 +77,7 @@ class IssueAssignmentRepository(
         """,
     ).query { row, _ -> toAssignment(row) }.list().associateBy { it.taskId }.values.toList()
 
-    // 작업을 라벨에서 푼다. 그 뒤로는 라벨을 떼도 취소하지 않고, 라벨로 승인한 등급도 쓰지 않는다. 라벨로 시작한 작업이 아니면 아무것도 하지 않는다.
+    // 작업을 라벨에서 푼다. 그 뒤로는 라벨을 떼도 취소하지 않는다. 라벨로 시작한 작업이 아니면 아무것도 하지 않는다.
     fun release(id: TaskId, now: Instant) {
         jdbcClient.sql("update issue_assignment set released_at = ? where task_id = ? and released_at is null").params(now.toDateTime(), id.value).update()
     }

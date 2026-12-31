@@ -15,7 +15,6 @@ import org.springframework.transaction.support.TransactionTemplate
 @ConditionalOnAppMode
 class GoalStarter(
     private val goalRepository: GoalRepository,
-    private val goalAutoMerge: GoalAutoMerge,
     private val limits: GoalLimits,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
@@ -28,8 +27,6 @@ class GoalStarter(
     fun start(viewer: Viewer, project: Project, repository: TargetRepository, instruction: String, issueNumber: Int? = null, before: () -> Unit = {}, after: (Goal) -> Unit): Goal {
         val text: String = instruction.trim()
         if (text.isEmpty() || text.length > TaskOrder.MAX_INSTRUCTION_LENGTH) throw InvalidGoalException()
-        // Goal의 PR만 병합하게 켜므로, 켠 뒤에 시작하지 못해도 달라지는 것이 없다.
-        goalAutoMerge.prepare(viewer, project)
         val now: Instant = Instant.now(clock)
         val goal = Goal(
             id = GoalId("gol_" + UUID.randomUUID().toString().replace("-", "")),

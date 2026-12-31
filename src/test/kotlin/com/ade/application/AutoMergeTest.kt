@@ -32,6 +32,7 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeGrade
 import com.ade.domain.MergeMethod
 import com.ade.domain.MergeResult
+import com.ade.domain.MergeScope
 import com.ade.domain.Mergeability
 import com.ade.domain.Project
 import com.ade.domain.ProjectBlocker
@@ -361,37 +362,75 @@ class AutoMergeTest(
     }
 
     @Test
-    @DisplayName("사람이 이슈의 등급을 보고 라벨로 맡겼으면 그 등급까지는 다시 묻지 않고 병합한다. 리뷰에서 더 높은 등급이 나왔거나 승인한 등급이 없으면 묻는다")
-    fun followsApprovedGrade() {
+    @DisplayName("사람이 이슈의 등급을 보고 라벨로 맡겼어도 높은 등급의 PR은 사람에게 넘긴다. 시작을 승인한 것이 병합까지 승인한 것은 아니다")
+    fun holdsApprovedIssues() {
         val project: Project = turnOn()
-        fun review(issue: Int, grade: String, approved: MergeGrade?, labeledBy: String? = "octo"): String {
-            answer("기본값이 달라진다.\nGRADE: $grade\nVERDICT: MERGE")
-            val task: TaskId = submit(project, issue).also { assign(project, issue, it, approved, labeledBy) }
-            repeat(2) {
-                runNextTask.execute()
-                track()
-            }
-            return "${autoMerge(task).substringBefore(" 이 방향으로")} ${fixes(task)}"
+        val task: TaskId = submit(project, 1).also {
+            issueAssignmentRepository.append(IssueAssignment(AssignmentId.next(), project.ref, 1, Instant.now(), "octo", MergeGrade.T4, approved = null, it, refusal = null, Instant.now()))
         }
-
-        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT} [MERGE_REVIEW APPROVED]", review(1, "T3", approved = MergeGrade.T3))
-        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT} [MERGE_REVIEW APPROVED]", review(2, "T3", approved = MergeGrade.T4))
-        val t3 = "HELD 등급이 T3(기존 사용 방식 변경)입니다. [MERGE_REVIEW ESCALATED]"
-        assertEquals("HELD 등급이 T4(새로운 개념 도입)입니다. [MERGE_REVIEW ESCALATED]", review(3, "T4", approved = MergeGrade.T3))
-        assertEquals(t3, review(4, "T3", approved = null))
-        // ADE가 스스로 붙인 라벨은 사람이 승인한 것이 아니다.
-        assertEquals(t3, review(5, "T3", approved = MergeGrade.T3, labeledBy = null))
-        // 등급 말고 다른 규칙은 그대로 본다.
-        pullRequests.files = { listOf(ChangedFile(".github/workflows/ci.yml", null, removed = false, lines = 1, patch = "+a")) }
-        assertTrue(review(6, "T3", approved = MergeGrade.T3).let { it.startsWith("HELD ") && "등급" !in it }, autoMergeReasons())
-        assertEquals(2, pullRequests.merged.size)
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        repeat(2) {
+            runNextTask.execute()
+            track()
+        }
+        assertEquals("HELD 등급이 T3(기존 사용 방식 변경)입니다. [MERGE_REVIEW ESCALATED]", "${autoMerge(task).substringBefore(" 이 방향으로")} ${fixes(task)}")
+        assertEquals(emptyList<String>(), pullRequests.merged)
     }
 
-    private fun autoMergeReasons(): String = rows("select reason from auto_merge").toString()
+    @Test
+    @DisplayName("기본 범위에서는 문서만 바꾼 T1만 병합한다. 코드를 바꿨거나 등급이 T2면 리뷰한 글과 함께 넘기고, 그 뒤에 심층 리뷰를 하거나 기준 branch를 합치지 않는다")
+    fun mergesOnlyDocuments() {
+        val project: Project = testProjects.create(viewer).also { saveAutoMerge.execute(viewer, it.id, policy(scope = MergeScope.DOCUMENTS)) }
+        val document = ChangedFile("docs/guide.md", null, removed = false, lines = 2, patch = "+a")
+        val code = ChangedFile("app/Name.kt", null, removed = false, lines = 2, patch = "+// a")
+        fun review(issue: Int, grade: String, vararg files: ChangedFile): TaskId {
+            pullRequests.files = { files.toList() }
+            pullRequests.behind = { 0 }
+            answer("말만 바꿨다.\nGRADE: $grade\nVERDICT: MERGE")
+            return open(project, issue).also {
+                track()
+                runNextTask.execute()
+                if (issue > 1) pullRequests.behind = { 1 }
+                track()
+            }
+        }
 
-    // `ade` 라벨로 시작한 작업으로 만든다.
-    private fun assign(project: Project, issue: Int, task: TaskId, grade: MergeGrade?, labeledBy: String?) =
-        issueAssignmentRepository.append(IssueAssignment(AssignmentId.next(), project.ref, issue, Instant.now(), labeledBy, grade, approved = null, task, refusal = null, Instant.now()))
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(review(1, "T1", document)))
+        val scope = "자동 병합 범위가 '문서만'이라서 승인이 필요합니다. 내용을 확인한 뒤 직접 병합해 주세요."
+        val mixed: TaskId = review(2, "T1", document, code)
+        assertEquals("HELD 문서가 아닌 파일을 변경했습니다(`app/Name.kt`). $scope", autoMerge(mixed))
+        assertEquals("HELD 등급이 T2(소규모 기능 추가)입니다. $scope", autoMerge(review(3, "T2", document)))
+        val large: TaskId = review(4, "T1", *MANY_FILES.toTypedArray())
+        assertTrue(autoMerge(large).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(large))
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(large))
+        assertEquals(emptyList<Int>(), pullRequests.updated)
+        sendReplies.execute()
+        assertTrue(comments.written.any { "문서가 아닌 파일을 변경했습니다(`app/Name.kt`)" in it && "말만 바꿨다." in it }, comments.written.toString())
+
+        // 범위를 넓히면 넘긴 PR을 새로 리뷰하지 않고 이어 간다.
+        pullRequests.behind = { 0 }
+        pullRequests.files = { listOf(document, code) }
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.SMALL_CHANGES))
+        track(3)
+        assertEquals("MERGED", autoMerge(mixed).substringBefore(' '))
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(mixed))
+    }
+
+    @Test
+    @DisplayName("범위를 벗어난 PR도 리뷰가 고칠 것을 적으면 한 번 고친 뒤에 넘긴다")
+    fun fixesBeforeAsking() {
+        val project: Project = testProjects.create(viewer).also { saveAutoMerge.execute(viewer, it.id, policy(scope = MergeScope.DOCUMENTS)) }
+        val task: TaskId = openReturned(project = project)
+        track()
+        runNextTask.execute()
+        push(1)
+        answer("고친 것을 확인했다.\nGRADE: T1\nVERDICT: MERGE")
+        track(2)
+        runNextTask.execute()
+        track()
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "FINDINGS PUSHED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue(autoMerge(task).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(task))
+    }
 
     @Test
     @DisplayName("등급이 높아 넘긴 PR은 그 commit으로 되돌리거나 규칙을 고쳐도 다시 리뷰해 병합하지 않는다")
@@ -852,6 +891,59 @@ class AutoMergeTest(
         assertTrue("아직 병합하지 말고 기다려 줘" in prompts.last() && "기다리라는 말이 있고" in prompts.last(), prompts.last())
         assertEquals("HELD 리뷰한 에이전트($REVIEWER)가 병합 가능하다고 판정하지 않았습니다.", autoMerge(task))
         assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    @Test
+    @DisplayName("범위를 벗어나 넘긴 PR에 댓글로 물어도 다시 리뷰하지 않는다. 다시 리뷰해도 사람이 승인할 PR이다")
+    fun keepsReviewOutOfScope() {
+        val project: Project = testProjects.create(viewer).also { saveAutoMerge.execute(viewer, it.id, policy(scope = MergeScope.DOCUMENTS)) }
+        answer("이름만 바꿨다.\nGRADE: T1\nVERDICT: MERGE")
+        val task: TaskId = open(project, issue = 1)
+        track()
+        runNextTask.execute()
+        track()
+        assertTrue(autoMerge(task).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(task))
+        ask("왜 이렇게 했나요?")
+        track(2)
+        runNextTask.execute()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES"), fixes(task))
+        assertTrue(autoMerge(task).startsWith("HELD 문서가 아닌 파일을 변경했습니다("), autoMerge(task))
+
+        // 범위를 넓히면 그 말을 보이며 다시 리뷰한 뒤에 병합한다.
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.SMALL_CHANGES))
+        track(2)
+        runNextTask.execute()
+        track()
+        assertTrue("왜 이렇게 했나요?" in prompts.last(), prompts.last())
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals("MERGED ${FakePullRequests.MERGE_COMMIT}", autoMerge(task))
+    }
+
+    @Test
+    @DisplayName("이슈에서 승인한 등급이라 통과로 적던 때의 리뷰도 등급이 높으면 넘긴 것으로 본다. 그 뒤에 댓글로 물어도 다시 리뷰해 낮은 등급으로 병합하지 않는다")
+    fun holdsHighGradesOfOldReviews() {
+        val task: TaskId = open(turnOn(), issue = 1)
+        answer("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        track()
+        runNextTask.execute()
+        jdbcClient.sql("update task_fix set result = 'APPROVED' where task_id = ?").param(task.value).update()
+        ask("왜 이렇게 했나요?")
+        answer("기능을 더했다.\nGRADE: T2\nVERDICT: MERGE")
+        track(2)
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "REVIEW NO_CHANGES"), fixes(task))
+        assertEquals("HELD 등급이 T3(기존 사용 방식 변경)입니다.", autoMerge(task).substringBefore(" 이 방향으로"))
+        assertEquals(emptyList<String>(), pullRequests.merged)
+    }
+
+    // 답만 하고 바꾸지 않는다.
+    private fun ask(text: String) {
+        request(text)
+        workspaceManager.changedFiles = emptyList()
+        workspaceManager.push = { false }
+        track()
+        runNextTask.execute()
     }
 
     @Test
@@ -1982,7 +2074,7 @@ class AutoMergeTest(
     @Test
     @DisplayName("켜기 전에 열린 PR이 어떻게 될지 이유와 함께 보여 준다. GitHub와 DB에 쓰지 않고 agent를 실행하지 않는다. 켜면 본 대로 된다")
     fun previewsBeforeTurningOn() {
-        val project: Project = testProjects.create(viewer)
+        val project: Project = createWide()
         val risky: TaskId = open(project, issue = 1)
         val checking: TaskId = open(project, issue = 2)
         val candidate: TaskId = open(project, issue = 3)
@@ -2030,6 +2122,23 @@ class AutoMergeTest(
     }
 
     @Test
+    @DisplayName("켜기 전에도 자동 병합 범위를 벗어난 PR은 승인을 요청할 것이라고 알린다")
+    fun previewsScope() {
+        val project: Project = testProjects.create(viewer)
+        val document: TaskId = open(project, issue = 1)
+        val code: TaskId = open(project, issue = 2)
+        pullRequests.files = { number -> listOf(ChangedFile(if (number == 1) "README.md" else "app/Name.kt", null, removed = false, lines = 2, patch = "+a")) }
+        track()
+        assertEquals(
+            mapOf(
+                document to "CANDIDATE 규칙에 맞습니다. 리뷰를 통과하고 등급이 T1이면 병합합니다.",
+                code to "HELD 리뷰한 뒤 승인을 요청합니다. 문서가 아닌 파일을 변경했습니다(`app/Name.kt`). 자동 병합 범위가 '문서만'이라서 승인이 필요합니다.",
+            ),
+            preview(project),
+        )
+    }
+
+    @Test
     @DisplayName("리뷰를 통과한 뒤에 껐으면 켜는 대로 병합할 것임을 알린다. Goal의 PR만 병합하는 동안에는 나머지 PR만 보여 준다")
     fun previewsReviewed() {
         val project: Project = turnOn()
@@ -2062,7 +2171,7 @@ class AutoMergeTest(
     @Test
     @DisplayName("GitHub에 닿지 않거나 늦거나 프로젝트를 멈췄으면 확인하지 못한 이유를 보여 준다. 한 번에 10개까지만 읽고, 다시 열면 이어서 읽는다")
     fun previewsWithoutGitHub() {
-        val project: Project = testProjects.create(viewer)
+        val project: Project = createWide()
         val tasks: List<TaskId> = List(22) { open(project, issue = it + 1) }
         repeat(4) { track() }
         val reads = AtomicInteger()
@@ -2182,14 +2291,17 @@ class AutoMergeTest(
 
     private fun after(id: TaskId): String = getTask.execute(id, viewer).autoMerge?.after.toString()
 
+    // 켜지 않은 채 자동 병합 범위만 넓힌 프로젝트.
+    private fun createWide(): Project = testProjects.create(viewer).also { saveAutoMerge.execute(viewer, it.id, AutoMergePolicy.DEFAULT.copy(scope = MergeScope.SMALL_CHANGES)) }
+
     private fun turnOn(project: Project = testProjects.create(viewer)): Project = project.also { save(it) }
 
     private fun save(project: Project, reviewer: String = REVIEWER, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths) {
         saveAutoMerge.execute(viewer, project.id, policy(reviewer, paths = paths, version = getAutoMerge.execute(viewer, project.id).version))
     }
 
-    private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0) =
-        AutoMergePolicy(enabled = true, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version)
+    private fun policy(reviewer: String? = REVIEWER, maxFiles: Int = 10, paths: List<String> = AutoMergePolicy.DEFAULT.protectedPaths, version: Int = 0, scope: MergeScope = MergeScope.SMALL_CHANGES) =
+        AutoMergePolicy(enabled = true, reviewer, MergeMethod.MERGE, maxFiles, maxLines = 300, paths, version, scope = scope)
 
     private fun submit(project: Project, issue: Int, after: TaskId? = null): TaskId =
         taskSubmitter.submit(TaskOrder(projectCatalog.getReady(project.ref), issue, null, null, AUTHOR, listOfNotNull(after))).task.id

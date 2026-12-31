@@ -705,6 +705,15 @@ class AdvanceGoalsTest(
     }
 
     @Test
+    @DisplayName("자동 병합을 정한 적이 없는 프로젝트에서 목표를 시작해도 자동 병합을 켜지 않는다")
+    fun startsWithoutTurningOnAutoMerge() {
+        jdbcClient.sql("delete from project_auto_merge").update()
+        begin("로그인에 실패하면 이유를 보여 준다")
+        assertEquals(0, jdbcClient.sql("select count(*) from project_auto_merge").query(Int::class.java).single())
+        assertFalse(autoMergeRepository.findPolicy(project.id).enabled)
+    }
+
+    @Test
     @DisplayName("자동 병합이 꺼져 있거나 CI를 더 고치지 않으면 사람을 기다리는 것으로 본다")
     fun waitsForPersonWithoutAutoMerge() {
         stepUntilWaiting()

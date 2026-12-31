@@ -135,6 +135,28 @@ class AutoMergeRulesTest {
 
     private fun read(response: String): String = MergeVerdict.read(response).let { "${it.result} ${it.grade} ${it.report}" }
 
+    @Test
+    @DisplayName("기본 범위에서는 문서 파일만 바꿨을 때만 범위 안이다. 이름을 바꿨으면 앞의 이름도 보고, 프로그램이나 도구가 읽는 글일 수 있는 폴더는 문서로 보지 않는다")
+    fun findsOutOfScope() {
+        fun outOfScope(path: String, previous: String? = null): Boolean = AutoMergeRules(policy(emptyList())).findOutOfScope(listOf(changed("docs/ok.md"), changed(path, previous))) != null
+
+        listOf("README.md", "docs/a.MD", "docs/a.markdown", "docs/a.adoc", "a.asciidoc", "docs/deep/a.rst", "docs/source/a.md", "srcs/a.md").forEach { assertFalse(outOfScope(it), it) }
+        listOf(
+            "app/A.kt", "docs/a.txt", "requirements.txt", "docs/a.mdx", "docs/a.png", "Makefile", "md", ".md/a.kt", "docs/a.md.sh", "docs/a.md ",
+            "src/main/resources/help.md", "app/SRC/a.md", "app/resources/prompt.md", "prompts/review.md", "app/Templates/mail.md", "agents/reviewer.md", "skills/a/b.md", "commands/deploy.md", ".cursor/rules/a.md", "docs/.vitepress/a.md",
+        ).forEach { assertTrue(outOfScope(it), it) }
+        assertTrue(outOfScope("docs/a.md", previous = "app/A.kt"))
+        assertTrue(outOfScope("app/A.kt", previous = "docs/a.md"))
+        assertFalse(outOfScope("docs/b.md", previous = "docs/a.md"))
+
+        val rules = AutoMergeRules(policy(emptyList()))
+        assertEquals("문서가 아닌 파일을 변경했습니다(`a.kt`). 자동 병합 범위가 '문서만'이라서 승인이 필요합니다.", rules.findOutOfScope(listOf(changed("a.md"), changed("a.kt")))?.reason)
+        assertEquals(listOf(null, "등급이 T2(소규모 기능 추가)입니다. 자동 병합 범위가 '문서만'이라서 승인이 필요합니다.", null, null, null), (MergeGrade.entries + null).map { rules.findOutOfScope(it) })
+        val wide = AutoMergeRules(policy(emptyList()).copy(scope = MergeScope.SMALL_CHANGES))
+        assertNull(wide.findOutOfScope(listOf(changed("a.kt"))))
+        assertNull(wide.findOutOfScope(MergeGrade.T2))
+    }
+
     private fun blocker(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findBlocker(files.toList())
 
     private fun doubt(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findDoubt(files.toList())

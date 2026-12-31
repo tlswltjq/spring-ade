@@ -13,6 +13,7 @@ import com.ade.domain.InquiryId
 import com.ade.domain.InquirySubject
 import com.ade.domain.InquiryWithdrawnException
 import com.ade.domain.MergeResult
+import com.ade.domain.MergeScope
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.OutsideReview
 import com.ade.domain.Project
@@ -206,6 +207,85 @@ class MergeOutsidePullRequestTest(
         track()
         assertEquals("MERGED null", state(task))
         assertEquals(emptyList<String>(), pullRequests.updated.toList())
+    }
+
+    @Test
+    @DisplayName("자동 병합 범위가 문서만이면 문서만 바꾼 T1만 묻지 않고 병합한다. 나머지는 까닭을 적어 한 번 묻고, 병합한다고 답하면 다시 묻거나 리뷰하지 않는다")
+    fun asksOutOfScope() {
+        val project: Project = turnOn()
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.DOCUMENTS))
+        val document = ChangedFile("docs/guide.md", null, removed = false, lines = 2, patch = "+a")
+        val only = "자동 병합 범위가 '문서만'이라서 승인이 필요합니다."
+
+        // 코드를 바꿨다. 커도 깊은 리뷰를 하지 않는다. 사람이 볼 것이다.
+        pullRequests.files = { listOf(document, ChangedFile("app/Name.kt", null, removed = false, lines = 400, patch = "+a")) }
+        review("말만 바꿨다.\nGRADE: T1\nVERDICT: MERGE")
+        val code: TaskId = open(12)
+        track(3)
+        val comment: String = comments.written.single()
+        assertTrue("문서가 아닌 파일을 변경했습니다(`app/Name.kt`). $only" in comment && "말만 바꿨다." in comment, comment)
+        assertEquals("HELD", state(code).substringBefore(' '))
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track(2)
+        assertEquals("MERGED null", state(code))
+        assertEquals(1, agentRunner.ran.size)
+        assertEquals(1, rows("select id from inquiry").size)
+        merged(12)
+
+        // 문서만 바꿨지만 T2다. 파일로는 알 수 없는 까닭이라도 적는다.
+        pullRequests.files = { listOf(document) }
+        pass()
+        val graded: TaskId = open(13)
+        track(3)
+        assertTrue("등급이 T2(소규모 기능 추가)입니다. $only" in comments.written.last(), comments.written.last())
+        answerInquiry.execute(question(), InquiryChoice.Option(1), viewer)
+        track(2)
+        assertEquals("MERGED null", state(graded))
+        merged(13)
+
+        review("오타를 고쳤다.\nGRADE: T1\nVERDICT: MERGE")
+        val typo: TaskId = open(14)
+        track(3)
+        assertEquals("MERGED null", state(typo))
+        assertEquals(2, rows("select id from inquiry").size)
+    }
+
+    @Test
+    @DisplayName("범위를 벗어나 물은 뒤에 범위를 넓히면 질문을 취소하고 병합한다. 범위를 다시 좁혀도, 병합한다고 받은 답이 있으면 다시 묻지 않는다")
+    fun followsScopeChange() {
+        val project: Project = turnOn()
+        fun choose(scope: MergeScope) = saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = scope))
+        choose(MergeScope.DOCUMENTS)
+        val task: TaskId = open(12)
+        track(3)
+        assertEquals(listOf("OPEN"), rows("select status from inquiry"))
+        choose(MergeScope.SMALL_CHANGES)
+        track(3)
+        assertEquals("MERGED null", state(task))
+        assertEquals(listOf("WITHDRAWN"), rows("select status from inquiry"))
+        merged(12)
+
+        // 등급이 높다는 것만 듣고 병합한다고 답했다. 그사이 범위를 좁혔어도, 벗어난 PR에 필요한 승인을 이미 받은 것이다.
+        review("기본값이 달라진다.\nGRADE: T3\nVERDICT: MERGE")
+        val later: TaskId = open(13)
+        track(3)
+        val asked: InquiryId = question()
+        choose(MergeScope.DOCUMENTS)
+        answerInquiry.execute(asked, InquiryChoice.Option(1), viewer)
+        track(3)
+        assertEquals("MERGED", state(later).substringBefore(' '), state(later))
+        assertEquals(2, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("판정만 하면 승인 없이 병합하는 PR이 없으므로, 범위를 벗어났다고 적지 않는다")
+    fun keepsVerdictWithoutScope() {
+        val project: Project = turnOn(OutsideReview.REVIEW)
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.DOCUMENTS))
+        open(12)
+        track(3)
+        val comment: String = comments.written.single()
+        assertTrue("판정: 병합 가능" in comment && "문서" !in comment, comment)
     }
 
     @Test

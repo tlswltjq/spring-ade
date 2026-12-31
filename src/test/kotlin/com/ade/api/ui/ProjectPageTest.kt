@@ -1090,7 +1090,7 @@ class ProjectPageTest(
         assertEquals(url, click(page, "on").location())
         val on: Page = client.get(url)
         assertTrue("꺼짐" in page.lines && "켜짐" in on.lines, on.text)
-        assertTrue("켜져 있습니다. 규칙을 충족한 PR은 merge-reviewer 에이전트가" in on.text && "파일 10개나 300줄" in on.text, on.text)
+        assertTrue("켜져 있습니다. ADE가 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다." in on.text && "파일 10개나 300줄" in on.text, on.text)
         assertEquals(409, click(page, "on").response.statusCode())
 
         val form = PageForm(on, "save")
@@ -1119,7 +1119,7 @@ class ProjectPageTest(
         assertEquals("false", target(saved))
         assertEquals(url, click(saved, "save", "goalOnly" to "true").location())
         val goalOnly: Page = client.get(url)
-        assertTrue("켜져 있습니다. 목표로 생성한 PR은 merge-reviewer 에이전트가 리뷰한 뒤 자동 병합합니다. 다른 PR은 직접 병합합니다." in goalOnly.text, goalOnly.text)
+        assertTrue("켜져 있습니다. 목표로 생성한 PR은 merge-reviewer 에이전트가 리뷰합니다. 문서만 변경한 T1 PR은 자동 병합하고, 나머지는 승인을 요청합니다. 다른 PR은 직접 병합합니다." in goalOnly.text, goalOnly.text)
         assertEquals("true", target(goalOnly))
         jdbcClient.sql("update project_auto_merge set outside = 'MERGE'").update()
         assertTrue("ADE가 생성한 다른 PR은 직접 병합합니다. 외부 PR은 아래에서 따로 설정합니다." in client.get(url).text, client.get(url).text)
@@ -1127,12 +1127,23 @@ class ProjectPageTest(
         assertEquals(url, click(goalOnly, "save", "maxFiles" to "9").location())
         assertEquals("true true", target(click(client.get(url), "save", "maxFiles" to "많이")) + " " + target(client.get(url)))
         assertEquals(url, click(client.get(url), "off").location())
-        assertTrue("꺼져 있습니다. 모든 PR을 직접 병합합니다. 켜면 목표로 생성한 PR만 자동 병합합니다." in client.get(url).text, client.get(url).text)
+        assertTrue("꺼져 있습니다. 모든 PR을 직접 병합합니다. 켜면 목표로 생성한 PR에만 적용합니다." in client.get(url).text, client.get(url).text)
         assertEquals(url, click(client.get(url), "on").location())
         val again: Page = client.get(url)
         assertEquals("true", target(again))
         assertEquals(url, click(again, "save", "goalOnly" to "false").location())
-        assertTrue("규칙을 충족한 PR은 merge-reviewer 에이전트가" in client.get(url).text)
+        assertTrue("ADE가 생성한 PR은 merge-reviewer 에이전트가" in client.get(url).text)
+
+        // 자동 병합 범위는 "문서만"에서 시작한다. 고르면 바뀌고, 다른 것을 고치거나 껐다 켜도 그대로다. 없는 값이면 거절하고 적은 것을 둔다.
+        fun scope(page: Page): String? = PageForm(page, "save").fields["scope"]
+        assertEquals(listOf("DOCUMENTS", "SMALL_CHANGES") to "DOCUMENTS", PageForm(client.get(url), "save").choices("scope") to scope(client.get(url)))
+        assertEquals(url, click(client.get(url), "save", "scope" to "SMALL_CHANGES").location())
+        assertTrue("규칙을 충족한 T1, T2 PR은 자동 병합하고, 나머지는" in client.get(url).text, client.get(url).text)
+        assertEquals(url, click(client.get(url), "save", "maxFiles" to "8").location())
+        listOf("off", "on").forEach { assertEquals(url, click(client.get(url), it).location()) }
+        assertEquals("SMALL_CHANGES SMALL_CHANGES", scope(client.get(url)) + " " + scope(click(client.get(url), "save", "maxFiles" to "많이")))
+        assertTrue("자동 병합 범위를 고릅니다." in click(client.get(url), "save", "scope" to "ALL").text)
+        assertEquals(url, click(client.get(url), "save", "scope" to "DOCUMENTS").location())
 
         // 넘긴 이유와 스스로 병합한 것을 작업과 PR의 목록에서 본다.
         val held: String = projects.insertTask(project, "PR_OPENED", issue = 2).also { pullRequest(it, 7, "OPEN") }
@@ -1217,7 +1228,7 @@ class ProjectPageTest(
         assertTrue("비워 두면 ${viewer.login} 입니다." in client.get(url).text, client.get(url).text)
         assertEquals("$url#outside", click(client.get(url), "outside-save", "outside" to "MERGE", "decisionMaker" to "@lead-dev").location())
         val merging: Page = client.get(url)
-        assertTrue("기준을 충족하면 ADE가 병합하고, 결정이 필요한 사항은 최종 결정권자(lead-dev)에게 PR에서 확인을 요청합니다." in merging.text, merging.text)
+        assertTrue("문서만 변경한 T1 PR은 ADE가 병합하고, 그 밖의 PR과 결정이 필요한 사항은 최종 결정권자(lead-dev)에게 PR에서 확인을 요청합니다." in merging.text, merging.text)
         assertEquals("MERGE lead-dev", PageForm(merging, "outside-save").fields.let { "${it["outside"]} ${it["decisionMaker"]}" })
         // 규칙을 정한 적이 없으면 밖에서 연 PR을 맡길 때 적어 둔 것이 아니라 지금의 기본값을 쓴다. 더할 것도 없다.
         jdbcClient.sql("update project_auto_merge set protected_paths = 'docs' where project_id = ? and version = 0").param(project.id.value).update()
@@ -1257,14 +1268,14 @@ class ProjectPageTest(
 
         assertTrue("기준 브랜치의 CI 문제를 해결해 주세요" in show(opened).text && "id=\"review\"" in show(opened).html, show(opened).text)
         jdbcClient.sql("update auto_merge set reason = '앞의 PR을 기다립니다.'").update()
-        assertTrue("ADE가 병합할 PR입니다" in show(opened).text)
+        assertTrue("ADE가 병합 여부를 확인하고 있는 PR입니다" in show(opened).text)
         jdbcClient.sql("update auto_merge set updated_at = utc_timestamp(6) - interval 2 hour").update()
         jdbcClient.sql("update task set updated_at = utc_timestamp(6) - interval 2 hour where id = ?").param(opened).update()
         assertTrue("한 시간 넘게 GitHub에서 이 PR을 읽지 못했습니다." in show(opened).text, show(opened).text)
 
         jdbcClient.sql("update project set state = 'PAUSED' where id = ?").param(project.id.value).update()
         assertTrue("프로젝트를 멈춰 두어 '다시 시도'를 눌러도 다시 시작할 때까지 기다립니다." in show(failed).text && "id=\"retry\"" in show(failed).html, show(failed).text)
-        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합할 PR입니다" !in show(opened).text, show(opened).text)
+        assertTrue("프로젝트가 멈춰 PR을 읽지 않고 있습니다" in show(opened).text && "PR을 직접 확인해 주세요" in show(opened).text && "ADE가 병합 여부를 확인하고 있는 PR입니다" !in show(opened).text, show(opened).text)
         jdbcClient.sql("update project set state = 'BLOCKED', blocked_reason = '설치를 지웠습니다.' where id = ?").param(project.id.value).update()
         assertTrue("지금은 다시 맡길 수 없습니다." in show(failed).text && "id=\"retry\"" !in show(failed).html && "id=\"dismiss\"" in show(failed).html, show(failed).text)
 

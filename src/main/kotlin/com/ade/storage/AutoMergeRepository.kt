@@ -7,6 +7,7 @@ import com.ade.domain.AutoMergeState
 import com.ade.domain.AutoMergeStatus
 import com.ade.domain.InquiryId
 import com.ade.domain.MergeMethod
+import com.ade.domain.MergeScope
 import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.TaskId
@@ -32,13 +33,13 @@ class AutoMergeRepository(
     fun savePolicy(id: ProjectId, policy: AutoMergePolicy, now: Instant) {
         jdbcClient.sql(
             """
-            insert into project_auto_merge (project_id, enabled, goal_only, outside, decision_maker, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
-            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, outside = new.outside, decision_maker = new.decision_maker, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
+            insert into project_auto_merge (project_id, enabled, goal_only, scope, outside, decision_maker, halted_reason, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) as new
+            on duplicate key update enabled = new.enabled, goal_only = new.goal_only, scope = new.scope, outside = new.outside, decision_maker = new.decision_maker, halted_reason = new.halted_reason, reviewer = new.reviewer, merge_method = new.merge_method, max_files = new.max_files, max_lines = new.max_lines,
                 protected_paths = new.protected_paths, version = new.version, updated_at = new.updated_at
             """,
         ).params(
-            listOf(id.value, policy.enabled, policy.goalOnly, policy.outside.name, policy.decisionMaker, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
+            listOf(id.value, policy.enabled, policy.goalOnly, policy.scope.name, policy.outside.name, policy.decisionMaker, policy.haltedReason, policy.reviewer, policy.method.name, policy.maxFiles, policy.maxLines, policy.protectedPaths.joinToString("\n"), policy.version, now.toDateTime()),
         ).update()
     }
 
@@ -178,6 +179,7 @@ class AutoMergeRepository(
         goalOnly = row.getBoolean("goal_only"),
         outside = OutsideReview.valueOf(row.getString("outside")),
         decisionMaker = row.getString("decision_maker"),
+        scope = MergeScope.valueOf(row.getString("scope")),
     )
 
     private fun toState(row: ResultSet) = AutoMergeState(

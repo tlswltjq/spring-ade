@@ -10,6 +10,7 @@ import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeRecord
 import com.ade.domain.AutoMergeResults
 import com.ade.domain.MergeMethod
+import com.ade.domain.MergeScope
 import com.ade.domain.OutsideReview
 import com.ade.domain.ProjectId
 import com.ade.domain.SettingsRejectedException
@@ -40,7 +41,7 @@ class AutoMergeController(
 
     @PutMapping
     fun save(viewer: Viewer, @PathVariable id: String, @RequestBody request: AutoMergeRequest): AutoMergeResponse =
-        AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy(), keepsGoalOnly = request.goalOnly == null))
+        AutoMergeResponse.from(saveAutoMerge.execute(viewer, ProjectId(id), request.toPolicy(), keepsGoalOnly = request.goalOnly == null, keepsScope = request.scope == null))
 
     // 밖에서 연 PR을 어디까지 맡을지. 나머지 규칙과 version은 그대로다.
     @PutMapping("/outside")
@@ -56,11 +57,12 @@ class AutoMergeController(
     fun turnOff(viewer: Viewer, @PathVariable id: String): AutoMergeResponse = AutoMergeResponse.from(turnOffAutoMerge.execute(viewer, ProjectId(id)))
 }
 
-// 모두 적는다. 끌 때는 reviewer를 적지 않아도 된다. goalOnly는 적지 않으면 그대로다.
+// 모두 적는다. 끌 때는 reviewer를 적지 않아도 된다. goalOnly와 scope는 적지 않으면 그대로다.
 class AutoMergeRequest(
     val expectedVersion: Int?,
     val enabled: Boolean?,
     val goalOnly: Boolean?,
+    val scope: String?,
     val reviewer: String?,
     val mergeMethod: String?,
     val maxFiles: Int?,
@@ -70,7 +72,8 @@ class AutoMergeRequest(
     fun toPolicy(): AutoMergePolicy {
         if (expectedVersion == null || enabled == null || mergeMethod == null || maxFiles == null || maxLines == null || protectedPaths == null) throw InvalidProjectRequestException()
         val method: MergeMethod = MergeMethod.entries.find { it.name == mergeMethod } ?: throw SettingsRejectedException("mergeMethod는 ${MergeMethod.entries.joinToString()} 가운데 하나여야 합니다.")
-        return AutoMergePolicy(enabled, reviewer?.ifBlank { null }, method, maxFiles, maxLines, protectedPaths.map { it.trim() }.filter { it.isNotEmpty() }, expectedVersion, goalOnly = goalOnly ?: false)
+        val chosen: MergeScope = if (scope == null) AutoMergePolicy.DEFAULT.scope else MergeScope.entries.find { it.name == scope } ?: throw SettingsRejectedException("scope는 ${MergeScope.entries.joinToString()} 가운데 하나여야 합니다.")
+        return AutoMergePolicy(enabled, reviewer?.ifBlank { null }, method, maxFiles, maxLines, protectedPaths.map { it.trim() }.filter { it.isNotEmpty() }, expectedVersion, goalOnly = goalOnly ?: false, scope = chosen)
     }
 }
 
@@ -87,8 +90,10 @@ class AutoMergeResponse(
     val enabled: Boolean,
     // 서버가 멈췄으면 그 이유.
     val haltedReason: String?,
-    // true면 Goal의 PR만 병합한다. Goal을 시작하며 서버가 켜면 true다.
+    // true면 Goal의 PR만 병합한다.
     val goalOnly: Boolean,
+    // 사람의 승인 없이 병합할 범위. DOCUMENTS, SMALL_CHANGES 가운데 하나다.
+    val scope: String,
     val reviewer: String?,
     val mergeMethod: String,
     val maxFiles: Int,
@@ -100,7 +105,7 @@ class AutoMergeResponse(
     val decisionMaker: String?,
 ) {
     companion object {
-        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, reviewer, method.name, maxFiles, maxLines, protectedPaths, outside.name, decisionMaker) }
+        fun from(policy: AutoMergePolicy) = with(policy) { AutoMergeResponse(version, enabled, haltedReason, goalOnly, scope.name, reviewer, method.name, maxFiles, maxLines, protectedPaths, outside.name, decisionMaker) }
     }
 }
 

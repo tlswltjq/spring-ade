@@ -2,7 +2,6 @@ package com.ade.domain
 
 import com.ade.storage.AutoMergeRepository
 import com.ade.storage.PullRequestRepository
-import com.ade.storage.RestorationRepository
 import com.ade.storage.TaskFixRepository
 import com.ade.storage.TaskRepository
 import org.springframework.stereotype.Component
@@ -14,13 +13,8 @@ class AutoMergeReader(
     private val taskRepository: TaskRepository,
     private val pullRequestRepository: PullRequestRepository,
     private val taskFixRepository: TaskFixRepository,
-    private val restorationRepository: RestorationRepository,
 ) {
     fun readPolicy(project: Project): AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
-
-    // Goal을 시작하면 자동 병합을 켤지(AutoMergeWriter.turnOnForGoals). policy는 그 프로젝트의 지금 규칙이다. 사람이 정한 적이 없을 때만 켠다.
-    // 백업에서 되살린 뒤에는 그전에 있던 프로젝트를 켜지 않는다. 백업한 뒤에 사람이 껐는데 그 기록이 없을 수 있다.
-    fun turnsOnForGoals(project: Project, policy: AutoMergePolicy): Boolean = policy.version == 0 && restorationRepository.findLast()?.isAfter(project.createdAt) != true
 
     // 끈 뒤에도 전에 한 일을 볼 수 있다.
     fun readResults(project: Project): AutoMergeResults {

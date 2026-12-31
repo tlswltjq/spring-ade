@@ -65,17 +65,17 @@ class AutoMerger(
     private fun advance(candidate: MergeCandidate): MergeObstacle? {
         autoMergeJudge.findProblem(candidate)?.let { return it }
         val fixes: List<TaskFix> = taskFixReader.findAll(candidate.task.id)
-        val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes)
-        autoMergeJudge.findReviewProblem(candidate, review, fixes)?.let { return it }
+        val files: List<ChangedFile> by lazy { autoMergeJudge.findFiles(candidate) }
+        val review: TaskFix? = autoMergeJudge.findReview(candidate, fixes) { files }
+        autoMergeJudge.findReviewProblem(candidate, review, fixes) { files }?.let { return it }
         // 서로 기준 branch를 바꿔 다시 돌게 하지 않도록 프로젝트마다 하나씩 한다.
         if (autoMergeRepository.hasOtherActive(candidate.projectId, candidate.task.id)) return MergeObstacle.Wait("먼저 병합할 PR을 기다립니다.", first = false)
-        val files: List<ChangedFile> = autoMergeJudge.findFiles(candidate)
         autoMergeJudge.findContentProblem(candidate, fixes, files)?.let { return it }
         // 고치면 commit이 바뀌므로 기준 branch를 합치기 전에 한다.
         if (review?.result == FixResult.RETURNED) return startFix(candidate, review)
         val doubt: String? = autoMergeJudge.findDoubt(candidate, fixes, files)
-        val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true)
-        autoMergeJudge.findReviewProblem(candidate, deepReview, fixes)?.let { return it }
+        val deepReview: TaskFix? = if (doubt == null) null else autoMergeJudge.findReview(candidate, fixes, isDeep = true) { files }
+        autoMergeJudge.findReviewProblem(candidate, deepReview, fixes) { files }?.let { return it }
         val isReviewed: Boolean = review != null && (doubt == null || deepReview != null)
         val base: BaseComparison = autoMergeJudge.compareToBase(candidate)
         // 시킨 병합이 끝나는 중일 수 있다. commit을 바꾸거나 새로 리뷰하지 않는다.

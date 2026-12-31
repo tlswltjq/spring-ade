@@ -61,7 +61,7 @@ class AssignedIssueEndToEndTest(
         put(
             "$project/auto-merge",
             mapOf(
-                "expectedVersion" to rules["version"].asInt(), "enabled" to true, "goalOnly" to false, "mergeMethod" to rules["mergeMethod"].asString(),
+                "expectedVersion" to rules["version"].asInt(), "enabled" to true, "goalOnly" to false, "scope" to "SMALL_CHANGES", "mergeMethod" to rules["mergeMethod"].asString(),
                 "maxFiles" to rules["maxFiles"].asInt(), "maxLines" to rules["maxLines"].asInt(), "protectedPaths" to rules["protectedPaths"].values().map { it.asString() },
             ),
         )

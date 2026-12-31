@@ -20,6 +20,7 @@ import com.ade.domain.AgentResult
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryId
 import com.ade.domain.IssueAuthor
+import com.ade.domain.MergeScope
 import com.ade.domain.Mergeability
 import com.ade.domain.OpenPullRequest
 import com.ade.domain.OutsideReview
@@ -165,7 +166,7 @@ abstract class OutsidePullRequestAppTest {
     }
 
     protected fun turnOn(outside: OutsideReview = OutsideReview.MERGE, owner: String = me): Project = testProjects.create(viewer, name = "$owner/sample").also {
-        saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER))
+        saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER, scope = MergeScope.SMALL_CHANGES))
         chooseOutsideReview.execute(viewer, it.id, outside)
     }
 
