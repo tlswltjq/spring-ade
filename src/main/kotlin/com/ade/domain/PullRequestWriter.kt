@@ -27,7 +27,7 @@ class PullRequestWriter {
         val response: String = quote(history.attempts.last().finalResponse)
         val subject: String = when (fix.cause) {
             is FixCause.CiFailure -> "CI 실패 수정"
-            is FixCause.ReviewRequest -> "댓글 요청 사항 반영"
+            is FixCause.ReviewRequest -> "${if (REVIEW in fix.cause.url) "리뷰" else "댓글"} 요청 사항 반영"
             is FixCause.MergeReview -> error("리뷰는 commit을 만들지 않는다")
             is FixCause.Findings -> "리뷰 지적 사항 수정"
             is FixCause.Conflict -> "충돌 해결"
@@ -43,14 +43,14 @@ class PullRequestWriter {
     }
 
     fun fixFailure(fix: TaskFix, reason: String?): String =
-        "${describe(fix)} ${verbOf(fix)}하지 못했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요.\n\n${fenced(reason ?: UNKNOWN)}"
+        "${describe(fix)} ${verbOf(fix)}하지 못했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글이나 Request changes 리뷰를 작성해 주세요.\n\n${fenced(reason ?: UNKNOWN)}"
 
-    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요."
+    fun fixCancellation(fix: TaskFix): String = "${describe(fix)} ${if (fix.cause is FixCause.ReviewRequest) "" else "${verbOf(fix)}하는 작업을 "}취소했습니다. PR은 변경되지 않았습니다. 다시 요청하려면 `/ade`로 시작하는 댓글이나 Request changes 리뷰를 작성해 주세요."
 
     // ADE가 연 PR을 병합하지 않고 사람에게 넘기는 댓글. 리뷰했으면 판정을 맨 앞에, 리뷰한 글(report)을 맨 뒤에 적는다.
-    fun mergeHeld(reason: String, review: TaskFix?, mode: ReviewMode, report: String? = review?.report): String = listOfNotNull(
+    fun mergeHeld(reason: String, review: TaskFix?, mode: ReviewMode, report: String? = review?.report, guide: String? = null): String = listOfNotNull(
         "${verdictOf(review, mode)} 직접 확인해 주세요.",
-        listOfNotNull(review?.grade?.let { "변경 등급: ${it.description}" }, "이유: $reason").joinToString("\n") { "- $it" },
+        listOfNotNull(review?.grade?.let { "변경 등급: ${it.description}" }, "이유: $reason", guide).joinToString("\n") { "- $it" },
         report?.let { quote(it) },
     ).joinToString("\n\n")
 
@@ -61,13 +61,32 @@ class PullRequestWriter {
         else -> "**판정: 담당자 확인 필요.**"
     }
 
+    // ADE가 연 PR을 넘기며, GitHub의 리뷰로 정하는 법을 알린다. 본인이 연 PR은 GitHub가 본인의 Approve를 막는다. 설정 파일에 적은 token으로 PR을 열면 그렇다.
+    // mayRequest는 decider가 ADE에 일을 시킬 수 있는지다. unused는 이미 했지만 이 이유를 풀지 못한 Approve다.
+    fun approvalGuide(decider: String, author: String?, mayRequest: Boolean, unused: MergeApproval? = null): String {
+        val isOwn: Boolean = decider.equals(author, ignoreCase = true)
+        val merging: String = if (isOwn) "현재 코드를 그대로 병합하려면 직접 병합해 주세요. 본인이 연 PR에는 GitHub에서 Approve를 남길 수 없습니다." else "현재 코드를 그대로 병합하려면 `$decider`가 이 PR에 Approve 리뷰를 남겨 주세요. ADE가 이어서 병합합니다."
+        val fixing: String = when {
+            !mayRequest -> "수정이 필요하면 ADE의 운영자가 `/ade`로 시작하는 댓글에 내용을 적어 주세요. ADE가 수정합니다."
+            isOwn -> "수정이 필요하면 `/ade`로 시작하는 댓글에 내용을 적어 주세요."
+            else -> "수정이 필요하면 Request changes 리뷰에 내용을 적어 주세요. ADE가 수정합니다."
+        }
+        return listOfNotNull(unused?.let { describeUnused(it) }, "$merging $fixing").joinToString("\n- ")
+    }
+
+    private fun describeUnused(approval: MergeApproval): String = "${approval.review.author.login}의 [Approve](${approval.review.url})는 " +
+        if (approval.isCurrent) "이 내용을 알리기 전에 남긴 것이라 승인으로 처리하지 않았습니다. 내용을 확인한 뒤 다시 결정해 주세요."
+        else "이전 커밋${approval.review.review?.commit?.let { "(${it.take(COMMIT_LENGTH)})" }.orEmpty()}에 남긴 것이라 현재 코드의 승인으로 처리하지 않았습니다."
+
     // 넘기는 댓글의 뒤에 붙인다. isFixed면 그것을 고친 commit이 있지만 그것을 다시 리뷰하지는 못했다.
     fun openFindings(review: TaskFix, isFixed: Boolean): String =
         "이전 리뷰에서 수정이 필요한 사항이 발견됐습니다. ${if (isFixed) "수정한 커밋을 추가했지만 다시 리뷰하지는 못했습니다." else "ADE가 자동으로 수정하지는 않았습니다."}\n\n${quote(review.report, MAX_FINDINGS_LENGTH)}"
 
     // 서버가 병합한 뒤 PR에 다는 댓글.
     // review는 통과시킨 마지막 리뷰다. isFixed면 앞의 리뷰에서 지적받아 고친 것이 있다.
-    fun merged(review: TaskFix?, isFixed: Boolean): String {
+    // approval은 최종 결정권자가 Approve해 병합했으면 그것을 적어 둔 질문이다.
+    fun merged(review: TaskFix?, isFixed: Boolean, approval: Inquiry? = null): String {
+        if (approval != null) return "${approverOf(approval)}의 [Approve](${approval.answer?.url})를 확인하고 병합했습니다."
         val cause: FixCause.MergeReview? = review?.cause as? FixCause.MergeReview
         return listOfNotNull(
             "자동 병합했습니다. 자동 병합 규칙을 충족했고, CI와 `${cause?.reviewer.orEmpty()}`의 리뷰를 통과했습니다.",
@@ -82,7 +101,9 @@ class PullRequestWriter {
     fun mergeTitle(task: Task, issueTitle: String?, number: Int): String =
         if (task.kind == TaskKind.REVIEW) "${subjectOf(issueTitle).ifEmpty { "외부 PR" }} (#$number)" else "${title(task, issueTitle)} (#$number)"
 
-    fun mergeMessage(task: Task, reviewer: String): String = "ADE가 자동 병합 규칙에 따라 병합했습니다.\n\n작업: ${task.id.value}\n리뷰: $reviewer"
+    // approval은 최종 결정권자가 Approve한 것을 적어 둔 질문이다. 규칙에 따라 스스로 병합했으면 없다. 리뷰하지 못한 채 Approve로 병합하면 reviewer가 없다.
+    fun mergeMessage(task: Task, reviewer: String?, approval: Inquiry? = null): String =
+        if (approval == null) "ADE가 자동 병합 규칙에 따라 병합했습니다.\n\n작업: ${task.id.value}\n리뷰: $reviewer" else outsideMergeMessage(task, reviewer, approval)
 
     // 밖에서 연 PR을 병합한 commit. question은 최종 결정권자가 병합한다고 답한 질문이다. 묻지 않고 병합했으면 없다.
     fun outsideMergeMessage(task: Task, reviewer: String?, question: Inquiry?): String = listOfNotNull(
@@ -107,7 +128,7 @@ class PullRequestWriter {
     // approval은 최종 결정권자가 병합한다고 답한 질문이다. ADE가 스스로 정해 병합했으면 없다.
     fun revertBody(task: Task, number: Int, commit: String, approval: Inquiry?): String =
         "PR #$number 병합 후 `${task.baseBranch}` 브랜치의 CI가 실패했습니다. 해당 PR의 변경 사항($commit)만 되돌립니다.\n\n" +
-            approval?.let { "- 병합 승인자: `${approverOf(it)}`\n- 승인 요청: ${it.id.label}\n\n" }.orEmpty() +
+            approval?.let { "- 병합 승인자: `${approverOf(it)}`\n- ${if (it.answer?.isReview == true) "승인한 리뷰: ${it.answer.url}" else "승인 요청: ${it.id.label}"}\n\n" }.orEmpty() +
             "### 확인이 필요한 사항\n\n" +
             "- #$number 때문에 CI가 실패했다면 이 PR을 병합해 주세요. ADE는 롤백 PR을 자동 병합하지 않습니다.\n" +
             "- 일시적인 실패라면 CI를 다시 실행하고 이 PR을 닫아 주세요.\n" +
@@ -208,11 +229,11 @@ class PullRequestWriter {
     // 하는 법을 먼저 적는다. 모델이 쓴 글에 닫지 않은 code block이 있어도 가려지지 않는다.
     // mentions는 GitHub가 알려 줄 사람의 이름이다. note는 질문 뒤에 덧붙일 글이다.
     // removal은 답변 없이 needs-human 라벨만 떼면 무엇을 할지다. 여기에 알린 대로 한다(LabelAnswerer).
-    fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList(), note: String? = null, removal: UnansweredRemoval = UnansweredRemoval.HAND_OVER): String = buildString {
+    fun inquiryAsked(inquiry: Inquiry, mentions: List<String> = emptyList(), note: String? = null, removal: UnansweredRemoval = UnansweredRemoval.HAND_OVER, guide: String? = null): String = buildString {
         val label: String = inquiry.id.label
         append(mention(mentions))
         append("**$label. 답변이 필요합니다.** ${if (inquiry.subject is InquirySubject.Triage) "${TriageResult.QUESTION_NOTICE} 그때까지 이 이슈의 작업은 시작하지 않고, 다른 이슈는 계속 진행합니다." else "답변을 받을 때까지 이 작업은 대기하고, 다른 작업은 계속 진행합니다."}\n\n")
-        append(if (inquiry.isAnsweredByLabel) waysToAnswer(inquiry, removal) else commandsToAnswer(inquiry))
+        append(if (inquiry.isAnsweredByLabel) waysToAnswer(inquiry, removal) else commandsToAnswer(inquiry, guide))
         // 닫지 않은 주석이 뒤의 선택지를 가리지 않게 한다.
         append(quote(inquiryText(inquiry.content)).replace("<!--", "&lt;!--"))
         note?.let { append("\n\n$it") }
@@ -256,11 +277,23 @@ class PullRequestWriter {
         "`$login`님이 댓글 없이 $NEEDS_HUMAN 라벨을 뗐습니다. 질문한 뒤에 `$labeler`님이 붙인 `ade` 라벨이 있어 담당자로 지정하지 않았습니다. " +
             "질문(${questions.joinToString(", ") { it.id.label }})을 취소하고, 답변 없이 작업을 시작합니다."
 
-    private fun commandsToAnswer(inquiry: Inquiry): String = buildString {
+    private fun commandsToAnswer(inquiry: Inquiry, guide: String?): String = buildString {
         val label: String = inquiry.id.label
         val recommended: Int = inquiry.content.recommended ?: 1
+        guide?.let { append("- $it\n") }
         if (inquiry.content.options.isNotEmpty()) append("- 선택지를 고르려면 여기에 `/ade $label $recommended`처럼 번호만 적은 댓글을 작성해 주세요. 번호 뒤에 다른 내용을 적으면 선택이 아니라 직접 작성한 답변으로 처리합니다. 선택지에 조건을 덧붙이려면 ADE 화면에서 답변해 주세요.\n")
         append("- ${if (inquiry.content.options.isEmpty()) "답변하려면" else "다른 의견이 있으면"} `/ade $label` 뒤에 내용을 적어 주세요. 가장 먼저 받은 답변 하나만 반영합니다.${inquiry.decider?.let { " 여기에서는 `$it`의 답변만 받습니다." }.orEmpty()}\n- ADE 화면에서도 답변할 수 있습니다.\n\n")
+    }
+
+    // PR을 병합할지 GitHub의 리뷰로 정하는 법. 본인이 연 PR은 GitHub가 본인의 Approve와 Request changes를 막는다.
+    fun reviewGuide(decider: String, author: String?): String =
+        if (decider.equals(author, ignoreCase = true)) "본인이 연 PR에는 GitHub에서 Approve나 Request changes를 남길 수 없습니다. 아래 방법으로 답변하거나 PR을 직접 병합해 주세요."
+        else "현재 코드를 병합하려면 이 PR에 Approve 리뷰를, 수정이 필요하면 Request changes 리뷰를 남겨 주세요. 조건이 있으면 Approve하지 말고 Request changes에 적어 주세요."
+
+    // 묻기 전에 한 Approve를 승인으로 처리했다. 무엇을 확인한 것으로 보았는지 알 수 있게 이유를 적는다.
+    fun approvalRecorded(inquiry: Inquiry): String {
+        val answer: InquiryAnswer = checkNotNull(inquiry.answer)
+        return "${answer.by}의 [Approve](${answer.url})를 병합 승인으로 처리했습니다. 순서가 되면 ADE가 병합합니다.\n\n승인이 필요했던 이유:\n\n${quote(inquiry.content.background)}".replace("<!--", "&lt;!--")
     }
 
     // 댓글의 맨 앞에서 이름을 부른다. 부를 사람이 없으면 빈 글이다.
@@ -311,7 +344,7 @@ class PullRequestWriter {
     // 답을 기다리는 곳에 답이 아닌 것을 시킨 댓글에 단다. PR에 시킨 것은 뒤에 하므로(ReviewFixStarter) answers가 답한 것으로 보지 않게 적는다.
     fun answerNeeded(comment: PostedComment, open: List<Inquiry>): String =
         "[댓글](${comment.remark.url})은 질문에 대한 답변으로 처리하지 않았습니다. ${openQuestions(open)}\n\n" +
-            if (comment.isPullRequest) if (open.all { it.decider != null }) "다시 리뷰를 요청하려면 그 내용을 답변으로 작성해 주세요." else "댓글로 요청한 작업은 답변을 기다리는 작업이 끝난 뒤에 진행합니다." else "댓글로 요청한 작업은 접수하지 않았습니다. 답변 없이 새로 요청하려면 ADE 화면에서 대기 중인 작업을 취소한 뒤 댓글을 다시 작성해 주세요."
+            if (comment.isPullRequest) if (open.all { it.decider != null }) "GitHub의 Approve나 Request changes 리뷰로도 답변할 수 있습니다. 다시 리뷰를 요청하려면 그 내용을 답변으로 작성해 주세요." else "댓글로 요청한 작업은 답변을 기다리는 작업이 끝난 뒤에 진행합니다." else "댓글로 요청한 작업은 접수하지 않았습니다. 답변 없이 새로 요청하려면 ADE 화면에서 대기 중인 작업을 취소한 뒤 댓글을 다시 작성해 주세요."
 
     private fun openQuestions(open: List<Inquiry>): String? {
         val first: Inquiry = open.firstOrNull() ?: return null
@@ -370,7 +403,7 @@ class PullRequestWriter {
         is FixCause.Conflict -> "해결"
     }
 
-    private fun requestedBy(url: String): String = "[댓글]($url)로 요청한 작업을"
+    private fun requestedBy(url: String): String = "[${if (REVIEW in url) "리뷰" else "댓글"}]($url)로 요청한 작업을"
 
     // 서버가 단 글이 그 댓글로 시킨 것을 어떻게 했는지 답한 것인지.
     // 저장소의 이름이 바뀐 뒤에도 알아보게 주소에서 이름을 빼고 견준다.
@@ -462,6 +495,7 @@ class PullRequestWriter {
     }
 
     companion object {
+        private const val COMMIT_LENGTH = 7
         private const val UNKNOWN = "원인을 확인하지 못했습니다."
         private val NEEDS_HUMAN = "`${IssueLabel.NEEDS_HUMAN.text}`"
         private const val HANDOVER = "댓글 없이 라벨만 떼면 라벨을 뗀 분을 담당자로 지정하고, ADE는 이 질문과 질문한 작업을 취소합니다."
@@ -487,7 +521,10 @@ class PullRequestWriter {
         private const val ZERO_WIDTH_SPACE = '\u200B'
 
         // 앞에서 맡지 못했거나 했다고 답한 댓글. requestedBy의 글과 같아야 한다. 뒤의 것은 전에 쓰던 글이다. 이미 PR에 달린 답을 알아보지 못하면 같은 작업을 다시 한다.
-        private val REQUESTED_BY = Regex("""\[댓글]\(([^)\s]+)\)로 (?:요청한 작업을|시킨 것을)""")
+        // GitHub의 리뷰를 가리키는 주소에 있다.
+        const val REVIEW = "#pullrequestreview-"
+
+        private val REQUESTED_BY = Regex("""\[(?:댓글|리뷰)]\(([^)\s]+)\)로 (?:요청한 작업을|시킨 것을)""")
 
         private val SKIP_CI = Regex("""\[(?:skip ci|ci skip|no ci|skip actions|actions skip)]|skip-checks:\s*true""", RegexOption.IGNORE_CASE)
 

@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import com.ade.storage.AutoMergeRepository
 import com.ade.storage.TaskRepository
 import com.ade.storage.TurnRepository
 import java.time.Clock
@@ -13,6 +14,7 @@ class TaskCanceler(
     private val taskReader: TaskReader,
     private val taskRepository: TaskRepository,
     private val turnRepository: TurnRepository,
+    private val autoMergeRepository: AutoMergeRepository,
     private val taskMover: TaskMover,
     private val cancelSignals: CancelSignals,
     private val transactionTemplate: TransactionTemplate,
@@ -41,7 +43,12 @@ class TaskCanceler(
         if (task.status == TaskStatus.CANCELED) return task
         if (task.status != TaskStatus.FAILED) throw TaskNotDismissibleException()
         return try {
-            taskMover.move(task, TaskStatus.CANCELED)
+            checkNotNull(
+                transactionTemplate.execute {
+                    // 작업에 적힌 때는 실패한 때 그대로다(TaskMover). 그전에 한 Approve로 PR을 병합하지 않게 그만둔 때를 적는다(AutoMergeJudge.isTakenUp).
+                    taskMover.move(task, TaskStatus.CANCELED).also { autoMergeRepository.markClosed(id, Instant.now(clock)) }
+                },
+            )
         } catch (_: IllegalTaskTransitionException) {
             // 그사이 다른 요청이 먼저 옮겼다.
             dismiss(id)

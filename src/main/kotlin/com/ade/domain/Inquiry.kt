@@ -25,6 +25,8 @@ class Inquiry(
 ) {
     val isOpen: Boolean get() = status == InquiryStatus.OPEN
 
+    // 받은 답을 부르는 이름. GitHub의 리뷰로 답한 사람은 질문의 번호를 보지 못했을 수 있다.
+    val answerName: String get() = if (answer?.isReview == true) "${answer.by}의 리뷰" else "${id.label}의 답변"
     // 댓글을 쓰고 needs-human 라벨을 떼어 답하는 질문(NeedsHumanKeeper). 라벨은 ade.mode=app에서만 붙인다. PR을 병합할지는 라벨로 정하지 않는다.
     val isAnsweredByLabel: Boolean get() = repository.projectId != null && decider == null
 
@@ -49,6 +51,8 @@ class InquiryDraft(
     val attemptId: AttemptId? = null,
     val decider: String? = null,
     val told: Set<String> = emptySet(),
+    // 답하는 법 가운데 가장 먼저 알릴 것. 댓글에만 적고 저장하지 않는다.
+    val guide: String? = null,
     // 질문의 댓글에만 덧붙일 글. 화면에는 보여 주지 않는다.
     val note: String? = null,
     // 질문한 이슈의 등급. 모르면 null이다. 답변 없이 needs-human 라벨만 뗐을 때 할 일을 정한다(UnansweredRemoval).
@@ -121,9 +125,12 @@ class InquiryAnswer(
     // 답한 사람의 GitHub 이름. 로그인이 없는 서버의 화면에서 답했으면 없다.
     val by: String?,
     val answeredAt: Instant,
-    // 답한 댓글의 주소. 화면에서 답했으면 없다.
+    // 답한 댓글이나 리뷰의 주소. 화면에서 답했으면 없다.
     val url: String? = null,
 ) {
+    // 댓글이 아니라 GitHub의 리뷰로 답했다.
+    val isReview: Boolean get() = url != null && PullRequestWriter.REVIEW in url
+
     companion object {
         const val MAX_LENGTH = 2000
     }

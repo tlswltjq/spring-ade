@@ -76,6 +76,7 @@ class PullRequestTracker(
         if (now.state != PullRequestState.OPEN) return
         val ciStatus: CiStatus? = known.ciStatus.takeIf { now.headCommit == known.headCommit }
         if (task.kind == TaskKind.REVIEW) return trackOutside(task, known, now, ciStatus)
+        if (task.status == TaskStatus.QUEUED && dropWithdrawn(task, now)) return
         // 사람이 시킨 것이 먼저다. 고치면 commit이 바뀌어 지금의 CI는 쓸모없다.
         if (reviewFixStarter.start(task, now, ciStatus, conflicted)) return
         if (isBeforePush(task, now)) return
@@ -84,7 +85,14 @@ class PullRequestTracker(
         val status: CiStatus? = trackCi(task, now.headCommit, ciStatus)
         // CI가 바뀐 것을 처음 본 때에는 앞에서 읽은 PR(now)이 그전의 것이고, 다른 workflow가 막 시작했을 수도 있다. 다음에 볼 때도 그대로면 움직인다.
         // PR을 읽기 전에 하던 일이 있었으면 그사이 끝났어도 다음에 본다. 이미 푼 충돌을 보고 사람에게 넘기게 된다.
-        if (task.status == TaskStatus.PR_OPENED && status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
+        if (task.status in AutoMerger.RESTING && status == ciStatus && now.headCommit == known.headCommit) autoMerger.advance(task.id, now)
+    }
+
+    // 고치기를 기다리는 사이에, 그것을 시킨 리뷰를 취소하거나 Approve로 바꿨으면 고치지 않는다. 그만뒀으면 true다.
+    private fun dropWithdrawn(task: Task, now: PullRequestSnapshot): Boolean {
+        val isWithdrawn: Boolean = taskFixReader.findCurrent(task)?.let { reviewFixStarter.isWithdrawn(task, it, now) } == true
+        if (isWithdrawn) drop(task.id)
+        return isWithdrawn
     }
 
     // 밖에서 연 PR은 무엇이 실패했든 고치지 않는다. CI를 읽고 판정만 한다. 바뀐 것을 처음 본 때에는 위와 같은 까닭으로 다음에 한다.
@@ -148,12 +156,12 @@ class PullRequestTracker(
 
     // 고치기를 기다리는 사이에 PR이 끝났거나, PR을 리뷰하지 않기로 했다. 그대로 두면 자원이 날 때까지 진행 중인 작업으로 남는다. 이미 실행 중이면 그 worker가 끝낸다.
     // 끝난 것을 알아챈 때만이 아니라 늘 찾는다. 그때 실행 중이던 작업이 한도에 걸려 다시 기다릴 수 있다.
-    private fun dropNeedless() = pullRequestRepository.findNeedlessInQueue().forEach {
-        try {
-            workspaceCleaner.clean(fixFinisher.finish(taskReader.read(it), FixResult.DROPPED))
-        } catch (e: IllegalTaskTransitionException) {
-            log.info("그사이 worker가 꺼냈다: task={}", it.value)
-        }
+    private fun dropNeedless() = pullRequestRepository.findNeedlessInQueue().forEach { drop(it) }
+
+    private fun drop(id: TaskId) = try {
+        workspaceCleaner.clean(fixFinisher.finish(taskReader.read(id), FixResult.DROPPED))
+    } catch (e: IllegalTaskTransitionException) {
+        log.info("그사이 worker가 꺼냈다: task={}", id.value)
     }
 
     companion object {

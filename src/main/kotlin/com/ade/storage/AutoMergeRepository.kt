@@ -25,6 +25,10 @@ class AutoMergeRepository(
     fun findPolicy(id: ProjectId): AutoMergePolicy =
         jdbcClient.sql("select * from project_auto_merge where project_id = ?").param(id.value).query { row, _ -> toPolicy(row) }.optional().orElse(AutoMergePolicy.DEFAULT)
 
+    // 규칙이나 밖에서 연 PR을 맡는 범위를 마지막으로 저장한 때. 저장한 적이 없으면 없다.
+    fun findPolicyChangedAt(id: ProjectId): Instant? =
+        jdbcClient.sql("select updated_at from project_auto_merge where project_id = ?").param(id.value).query { row, _ -> row.instant("updated_at") }.optional().orElse(null)
+
     // 저장한 적이 없는 프로젝트는 나오지 않는다.
     fun findPolicies(ids: List<ProjectId>): Map<ProjectId, AutoMergePolicy> =
         if (ids.isEmpty()) emptyMap()
@@ -67,9 +71,16 @@ class AutoMergeRepository(
         jdbcClient.sql("update auto_merge a join task t on t.id = a.task_id set a.notified = null where t.project_id = ? and t.kind = 'REVIEW' and a.status in ('HELD', 'RETURNED')").param(id.value).update()
     }
 
-    // 밖에서 연 PR이 병합하지 않고 닫혔다. 다시 열려도 닫았던 것을 잊지 않는다(AutoMergeState.closedAt).
+    // 밖에서 연 PR이 병합하지 않고 닫혔거나, ADE가 연 PR의 실패한 작업을 사람이 그만뒀다. 다시 열거나 이어서 해도 잊지 않는다(AutoMergeState.closedAt).
+    // 자동 병합이 아직 보지 않은 ADE의 PR이면 새로 적는다. 자동 병합을 나중에 켜도 그만두기 전의 Approve로 병합하지 않는다.
     fun markClosed(id: TaskId, now: Instant) {
-        jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update()
+        if (jdbcClient.sql("update auto_merge set closed_at = ? where task_id = ?").params(now.toDateTime(), id.value).update() > 0) return
+        jdbcClient.sql(
+            """
+            insert into auto_merge (task_id, status, head_commit, head_since, reason, policy_version, updated_at, closed_at)
+            select p.task_id, 'HELD', coalesce(p.head_commit, ''), ?, '작업을 그만뒀습니다.', 0, ?, ? from pull_request p join task t on t.id = p.task_id where p.task_id = ? and p.state = 'OPEN' and t.kind <> 'REVIEW'
+            """,
+        ).params(now.toDateTime(), now.toDateTime(), now.toDateTime(), id.value).update()
     }
 
     // closedAt은 바꾸지 않는다(markClosed).
@@ -90,13 +101,14 @@ class AutoMergeRepository(
     // 충돌을 푸는 중이면 CI를 보지 않는다. 풀기 전의 commit에서 돈 것이다.
     // 속한 Goal이 멈췄거나 상한에 닿았어도 그렇다. 병합하지 않기로 규칙을 바꿔 더는 보지 않는 것도 그렇다. 다만 이미 병합을 시켰으면(MERGING) 끝났는지 알 때까지 센다.
     // 그 병합을 다시 시키지 않으므로, 오래 답이 없으면 하지 못한 것으로 본다(MergeSender.MERGE_FORGOTTEN).
+    // 최종 결정권자가 Approve한 것(inquiry_id)은 작업이 실패했거나 취소됐어도 센다.
     // 밖에서 연 PR은 리뷰를 취소하거나 끝내지 못한 뒤에도 사람이 병합하라고 할 수 있어 작업의 상태를 보지 않는다. 볼 때마다 때를 새로 적으므로, 오래 그대로면 읽다가 거듭 실패하는 것이다. 그 하나가 다른 PR을 모두 막지 않게 세지 않는다.
     fun hasOtherActive(id: ProjectId, except: TaskId): Boolean = jdbcClient.sql(
         """
         select count(*) from auto_merge a join task t on t.id = a.task_id join pull_request p on p.task_id = a.task_id join project_auto_merge rule on rule.project_id = t.project_id
          where t.project_id = ? and a.task_id <> ? and a.status in ('ACTIVE', 'MERGING') and p.state = 'OPEN'
            and (p.ci_status is null or p.ci_status in ('RUNNING', 'PASSED')
-             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and (t.kind = 'REVIEW' or t.status in ('PR_OPENED', 'QUEUED', 'RUNNING'))
+             or exists (select 1 from task_fix f where f.task_id = t.id and f.fix_number = t.fix_number and f.kind = 'CONFLICT' and f.result is null)) and (t.kind = 'REVIEW' or a.inquiry_id is not null or t.status in ('PR_OPENED', 'QUEUED', 'RUNNING'))
            and ((a.status = 'MERGING' and a.updated_at > utc_timestamp(6) - interval 1 hour)
              or (${TaskSql.GOAL_READY} and rule.mode = 'MERGE' and (not rule.goal_only or t.goal_id is not null) and (t.kind <> 'REVIEW' or a.updated_at > utc_timestamp(6) - interval 1 hour)))
         """,

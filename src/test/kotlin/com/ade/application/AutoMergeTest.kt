@@ -2868,7 +2868,7 @@ class AutoMergeTest(
             behind to "CANDIDATE 기준 브랜치를 병합하고 CI를 다시 통과하면 리뷰합니다.",
             broken to "HELD CI가 취소됐거나 사람의 승인을 기다립니다. GitHub에서 그 실행을 다시 돌리거나(Re-run) 승인해 통과하면 이어서 봅니다.",
             draft to "HELD 초안(draft) PR입니다.",
-            canceled to "HELD 작업이 취소되어 직접 확인해야 합니다.",
+            canceled to "HELD 작업이 취소되어 직접 확인해야 합니다. 이후 최종 결정권자가 Approve하면 병합을 이어서 진행합니다.",
         )
         assertEquals(expected, preview(project))
         assertFalse(merged in preview(project))

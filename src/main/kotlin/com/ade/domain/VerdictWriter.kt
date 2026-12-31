@@ -27,7 +27,7 @@ class VerdictWriter(
             reason,
             problems.filterNot { it.reason in reason.orEmpty() }.ifEmpty { null }?.let { (if (reason == null) "" else "프로젝트의 자동 병합 규칙도 충족하지 못했습니다. ") + it.describe() },
             FINAL.takeIf { isFinal },
-            "`${candidate.task.baseBranch}` 브랜치와 비교해 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 리뷰했습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
+            "`${candidate.task.baseBranch}` 브랜치와 비교해 커밋 ${candidate.head.take(COMMIT_LENGTH)}까지 ${if (reviews.isEmpty()) "확인" else "리뷰"}했습니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
         ).joinToString("\n\n")
         // 리뷰한 글은 길어서 맨 뒤에 둔다. 여럿이면 자리를 나눠, 뒤의 것이 말없이 잘리지 않게 한다.
         val written: List<TaskFix> = reviews.filter { it.report != null }
@@ -38,10 +38,33 @@ class VerdictWriter(
             (listOf(known) + written.zip(titles) { review, title -> "$title\n\n${shorten(review.report.orEmpty(), room.coerceAtLeast(REPORT_MARGIN))}" }).joinToString("\n\n"),
             listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
             // CI가 없으면 합쳐 보아도 확인할 것이 없어 바로 병합한다.
-            reason = "1번을 선택하면 병합합니다. ${if (candidate.pullRequest.ciStatus == null) "" else "기준 브랜치에 새 커밋이 있으면 먼저 반영하고 CI를 다시 확인합니다. "}2번을 선택하면 새 커밋이 올라올 때까지 기다립니다. " +
-                "의견을 직접 작성하면 그 내용을 리뷰어에게 전달해 다시 리뷰하고, 결정이 필요한 사항이 남아 있으면 다시 요청합니다. 답변한 뒤 새 커밋이 올라오면 1번과 2번 답변은 적용하지 않고 다시 리뷰합니다.",
+            reason = "1번을 선택하거나 Approve로 리뷰하면 병합합니다. ${if (candidate.pullRequest.ciStatus == null) "" else "기준 브랜치에 새 커밋이 있으면 먼저 반영하고 CI를 다시 확인합니다. "}2번을 선택하거나 Request changes로 리뷰하면 새 커밋이 올라올 때까지 기다립니다. " +
+                "의견을 직접 작성하면 그 내용을 리뷰어에게 전달해 다시 리뷰하고, 결정이 필요한 사항이 남아 있으면 다시 요청합니다. 답변한 뒤 새 커밋으로 내용이 달라지면 그 답변은 적용하지 않고 다시 리뷰합니다.",
         )
     }
+
+    // ADE가 연 PR을 최종 결정권자의 Approve로 병합하며 적어 둘 것. PR에는 달지 않고 화면에 보인다. review는 이 변경을 리뷰한 것이다.
+    fun approval(candidate: MergeCandidate, approval: Remark, review: TaskFix?): InquiryContent = InquiryContent.of(
+        "PR #${candidate.number}의 현재 코드를 병합할까요?",
+        listOfNotNull(
+            candidate.last?.takeIf { it.status == AutoMergeStatus.HELD }?.let { "자동 병합하지 않은 이유: ${it.reason}" },
+            "커밋 ${(approval.review?.commit ?: candidate.head).take(COMMIT_LENGTH)}에 남긴 Approve입니다.${if (candidate.pullRequest.ciStatus == null) " $WITHOUT_CI" else " CI는 통과했습니다."}",
+            review?.report?.let { write(gradeOf(review), "에이전트의 리뷰:", shorten(it, MAX_REPORTS_LENGTH)) },
+        ).joinToString("\n\n"),
+        listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
+        reason = "GitHub에서 Approve로 리뷰하면 병합 승인으로 처리합니다.",
+    )
+
+    // 묻지 않은 PR에 Request changes로 리뷰한 것을 적어 둘 것. PR에는 달지 않고 화면에 보인다.
+    fun rejection(candidate: MergeCandidate, review: Remark): InquiryContent = InquiryContent.of(
+        "PR #${candidate.number}의 현재 코드를 병합할까요?",
+        listOfNotNull(
+            "커밋 ${(review.review?.commit ?: candidate.head).take(COMMIT_LENGTH)}에 남긴 Request changes입니다. 리뷰: ${review.url}",
+            InquiryRemark.textOf(review).cutTo(MAX_REPORTS_LENGTH).trim().ifEmpty { null }?.let { "요청 내용:\n\n$it" },
+        ).joinToString("\n\n"),
+        listOf(MergeDecision.MERGE_OPTION, MergeDecision.DECLINE_OPTION),
+        reason = "GitHub에서 Request changes로 리뷰하면 새 커밋이 올라올 때까지 병합하지 않습니다.",
+    )
 
     // 정한 대로 병합하지 못하고 있다.
     fun blocked(decider: String, reason: String): String = "${pullRequestWriter.mention(listOf(decider))}**병합할 수 있지만 아직 완료하지 못했습니다.** $reason 문제가 해결되면 이어서 병합합니다."
@@ -54,8 +77,10 @@ class VerdictWriter(
         pullRequestWriter.quote(review.report),
     )
 
-    fun returned(candidate: MergeCandidate, review: TaskFix): String = write(
-        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.",
+    // unused는 이 판정을 알리기 전에 최종 결정권자가 한 Approve다.
+    fun returned(candidate: MergeCandidate, review: TaskFix, unused: Remark?): String = write(
+        "${mention(candidate)}**판정: 수정 필요.** ${scopeOf(candidate)} ADE는 이 브랜치를 직접 수정하지 않습니다. 수정한 커밋을 push하면 CI가 통과한 뒤 다시 리뷰합니다. 지적이 잘못됐다면 `/ade` 뒤에 이유를 적은 댓글을 작성해 주세요. 같은 커밋을 다시 리뷰합니다.${if (candidate.mode == ReviewMode.MERGE) " $OVERRIDE" else ""}",
+        unused?.let { "${pullRequestWriter.mention(listOf(it.author.login))}[Approve](${it.url})는 이 판정을 알리기 전에 남긴 것이라 병합 승인으로 처리하지 않았습니다. 현재 코드를 그대로 병합하려면 판정을 확인한 뒤 다시 Approve해 주세요." },
         gradeOf(review),
         pullRequestWriter.quote(review.report),
     )
@@ -89,6 +114,14 @@ class VerdictWriter(
     private fun mention(candidate: MergeCandidate): String = pullRequestWriter.mention(listOfNotNull(candidate.now.author?.takeUnless { candidate.now.isByBot }))
 
     companion object {
+        // 밖에서 연 PR에 그것(notice)을 알린 댓글의 id.
+        fun replyIdOf(task: Task, notice: String): String = Reply.idFor(replyKeyOf(task, notice))
+
+        fun replyKeyOf(task: Task, notice: String): String = "verdict:${task.id.value}:$notice"
+
+        // 고칠 것이 있다는 판정을 보고도 병합하는 법. 이것을 적은 판정 뒤에 한 Approve는 놓치지 않는다(OutsidePullRequestReviewer.returnToAuthor).
+        const val OVERRIDE = "최종 결정권자가 Approve로 리뷰하면 현재 코드를 그대로 병합합니다."
+
         private const val FINAL = "현재는 다시 리뷰할 수 없습니다. 1번을 선택하면 이후에 달리는 다른 의견을 기다리지 않고 병합합니다."
         private const val WITHOUT_CI = "이 커밋에는 실행된 CI가 없습니다."
         private const val COMMIT_LENGTH = 7

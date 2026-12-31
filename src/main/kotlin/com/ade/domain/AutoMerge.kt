@@ -204,12 +204,30 @@ data class AutoMergeState(
     val revertFailure: String? = null,
     // headCommit이 기준 branch를 합치기만 한 것이면 그전의 commit들. 먼저 본 것부터다. 밖에서 연 PR에만 있다.
     val earlierHeads: List<String> = emptyList(),
-    // 지금의 변경을 병합할지 물은 것. MERGED면 그 병합을 승인한 것이고, 자동 병합했으면 없다. 밖에서 연 PR에만 있다.
+    // 지금의 변경을 병합할지 물은 것. MERGED면 그 병합을 승인한 것이고, 자동 병합했으면 없다. ADE가 연 PR이면 최종 결정권자의 Approve를 적어 둔 것이다.
     val inquiryId: InquiryId? = null,
-    // 병합하지 않고 닫은 때. 다시 열어도 남는다. 밖에서 연 PR에만 있다.
+    // 병합하지 않고 닫은 때. 다시 열어도 남는다. ADE가 연 PR이면 실패한 작업을 사람이 그만둔 때다.
     val closedAt: Instant? = null,
 ) {
+    // 넘기며, 최종 결정권자가 Approve하면 병합한다고 알렸는지. 충돌처럼 먼저 풀어야 하는 이유면 아니다. ADE가 연 PR에만 있다.
+    val awaitsApproval: Boolean get() = status == AutoMergeStatus.HELD && notified?.split(' ')?.getOrNull(1)?.startsWith(APPROVER) == true
+
     companion object {
+        const val UNREADABLE = "새 커밋이나 기준 브랜치를 가져오지 못했습니다. 1분마다 다시 시도합니다. 문제가 계속되면 프로젝트의 기준 브랜치와 서버의 로그를 확인해 주세요."
+        private const val APPROVER = "@"
+
+        // noticeOf에 적은, 받지 않은 Approve(Remark.key).
+        private val UNUSED = Regex(""" pull/\d+#\S+""")
+        private const val MAX_NOTICE_LENGTH = 600
+
+        // 사람에게 넘기며 알린 것을 가리는 값(notified). commit, Approve할 사람, 받지 않은 Approve, 이유가 같으면 다시 알리지 않는다.
+        fun noticeOf(head: String, approver: String?, unused: Remark?, reason: String): String =
+            listOfNotNull(head, approver?.let { "$APPROVER$it" }, unused?.key, reason).joinToString(" ").cutTo(MAX_NOTICE_LENGTH)
+
+        // 이미 알린 것인지. Approve를 받지 않은 까닭까지 알린 뒤에 그 Approve를 취소했어도 알린 것이다. 전의 버전이 적은 것(notified)에는 Approve할 사람이 없다.
+        fun isTold(notified: String?, head: String, approver: String?, unused: Remark?, reason: String): Boolean =
+            notified != null && (notified == noticeOf(head, approver, unused, reason) || (unused == null && (notified.replaceFirst(UNUSED, "") == noticeOf(head, approver, unused = null, reason) || notified == noticeOf(head, approver = null, unused = null, reason))))
+
         // 기다리는 이유지만 저절로 풀리지 않는다. 사람이 볼 것(InboxRepository)이다.
         const val BASE_FAILED = "기준 브랜치의 CI가 실패한 상태라 복구될 때까지 병합하지 않습니다."
 

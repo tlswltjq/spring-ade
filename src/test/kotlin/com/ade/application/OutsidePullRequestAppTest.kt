@@ -28,6 +28,8 @@ import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.ReviewState
+import com.ade.domain.SubmittedReview
 import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
@@ -145,8 +147,7 @@ abstract class OutsidePullRequestAppTest {
         workspaceManager.reset()
         pullRequests.reset()
         revertBranches.reset()
-        baseMerges.merged.clear()
-        baseMerges.fails = false
+        baseMerges.reset()
         ciRuns.reset()
         comments.reset()
         issueTracker.clear()
@@ -220,6 +221,19 @@ abstract class OutsidePullRequestAppTest {
         val remark = Remark(nextUrl(), IssueAuthor(login, association, id), body, Instant.now())
         comments.remarks += remark
         comments.posted += PostedComment(12, isPullRequest = true, remark, Instant.now())
+        change(12) { it }
+    }
+
+    // PR 12를 리뷰한다. 글 없이 Approve만 해도 된다. commit은 리뷰한 것이다.
+    protected fun submit(state: ReviewState, body: String = "", login: String = me, association: String = "OWNER", id: Long = 7, commit: String = pulls.getValue(12).head): Remark =
+        Remark("https://github.com/octo/x/pull/12#pullrequestreview-${++commentNumber}", IssueAuthor(login, association, id), body, Instant.now(), review = SubmittedReview(state, commit)).also {
+            comments.remarks += it
+            change(12) { pull -> pull }
+        }
+
+    // 리뷰를 취소한다. GitHub는 어떤 리뷰였는지 알려 주지 않는다.
+    protected fun dismiss(review: Remark) {
+        comments.remarks[comments.remarks.indexOf(review)] = with(review) { Remark(url, author, body, writtenAt, review = SubmittedReview(ReviewState.DISMISSED, this.review?.commit)) }
         change(12) { it }
     }
 
