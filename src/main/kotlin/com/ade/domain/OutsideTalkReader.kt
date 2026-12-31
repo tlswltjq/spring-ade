@@ -13,7 +13,6 @@ class OutsideTalkReader(
     private val pullRequestComments: PullRequestComments,
     private val inquiryRepository: InquiryRepository,
     private val autoMergeRepository: AutoMergeRepository,
-    private val requestPolicy: RequestPolicy,
     private val decisionMakers: DecisionMakers,
     private val reviewedChanges: ReviewedChanges,
 ) {
@@ -23,9 +22,8 @@ class OutsideTalkReader(
         val talk: PullRequestTalk = pullRequestComments.read(repository, number)
         val inquiries: List<Inquiry> = inquiryRepository.findAll(repository, number)
         val policyChangedAt: Instant? = if (mode == ReviewMode.MERGE) autoMergeRepository.findPolicyChangedAt(projectId) else null
-        // 판정만 하면 결정권자를 부르지 않는다. 운영자의 말만 따른다.
-        val decider: String? = if (mode == ReviewMode.MERGE) decisionMakers.find(projectId, repository, policy) else null
-        fun mayDecide(author: IssueAuthor): Boolean = requestPolicy.accepts(author) || (author.trusted && author.login.equals(decider, ignoreCase = true))
+        val decider: String? = decisionMakers.findCalled(projectId, repository, policy)
+        fun mayDecide(author: IssueAuthor): Boolean = decisionMakers.mayDecide(author, decider)
         // 답을 기다리던 사람이 번호 없이 시킨 것도 답하려던 것이다. 서버는 답하는 법만 알리고 하지 않는다(IssueRequestSubmitter).
         fun isUnnumbered(remark: Remark): Boolean = remark.isRequest && inquiries.any { it.decider != null && it.mayBeAnsweredBy(remark.author.login) && it.isOpenAt(remark.writtenAt) }
         // 그때 답할 사람이던 결정권자. 사람을 바꿔도 그가 하지 말라고 한 것은 새 사람이 들어야 한다. 바로 뒤에 그 사람에게 물었으면 그전에 결정권자가 된 것일 수 있다.

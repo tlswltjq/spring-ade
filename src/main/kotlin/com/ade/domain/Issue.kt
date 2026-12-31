@@ -11,6 +11,8 @@ class Issue(
     val comments: List<IssueComment>,
     // 서버가 만든 이슈다(Goal과 그것을 나눈 것, 등록한 FiledIssue). 제목과 본문은 GitHub가 아니라 서버에 적어 둔 것이다.
     val isCreatedByServer: Boolean = false,
+    // 이슈가 아니라 PR이다. GitHub는 PR도 이슈의 번호로 읽게 해 준다.
+    val isPullRequest: Boolean = false,
 ) {
     // agent와 모델에 보여 줄 글. 화면에 보이지 않는 글은 뺀다. 저장소에 권한이 없는 사람의 댓글은 뺀다. 이슈를 쓴 사람(author)은 부르는 쪽이 먼저 확인한다.
     fun trustedText(): String = buildString {

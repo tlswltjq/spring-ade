@@ -61,6 +61,7 @@ class HttpIssueReader(
             // 쓰지 않을 이슈의 댓글까지 받지 않는다. 공개 저장소에는 누구나 이슈와 댓글을 얼마든지 쓸 수 있다.
             comments = if (author.trusted) comments(rest, repository, number, isCreated = created != null).filter { approved == null || mayFollow(it, writer) } else emptyList(),
             isCreatedByServer = created != null,
+            isPullRequest = issue.pullRequest != null,
         )
     }
 
@@ -115,6 +116,8 @@ class HttpIssueReader(
         val body: String?,
         val user: UserJson?,
         @param:JsonProperty("author_association") val authorAssociation: String,
+        // PR에만 있다.
+        @param:JsonProperty("pull_request") val pullRequest: Map<String, Any?>?,
     )
 
     private class CommentJson(

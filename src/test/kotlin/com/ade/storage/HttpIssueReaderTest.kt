@@ -136,6 +136,17 @@ class HttpIssueReaderTest {
     }
 
     @Test
+    @DisplayName("이슈의 번호로 읽은 것이 PR인지 알려 준다")
+    fun tellsPullRequest() {
+        fun json(extra: String) = 200 to """{"number":12,"title":"제목","body":null,"user":{"login":"octo","id":1},"author_association":"OWNER","labels":[]$extra}"""
+        responses["$COMMENTS&page=1"] = 200 to "[]"
+        responses["/repos/octo/sample/issues/12"] = json("")
+        assertEquals(false, reader.find(SAMPLE, 12)?.isPullRequest)
+        responses["/repos/octo/sample/issues/12"] = json(""","pull_request":{"url":"https://api.github.com/repos/octo/sample/pulls/12","merged_at":null}""")
+        assertEquals(true, reader.find(SAMPLE, 12)?.isPullRequest)
+    }
+
+    @Test
     @DisplayName("저장소에 권한이 없는 사람이 쓴 이슈면 댓글을 받지 않는다")
     fun skipsCommentsOfUntrustedIssue() {
         responses["/repos/octo/sample/issues/12"] =

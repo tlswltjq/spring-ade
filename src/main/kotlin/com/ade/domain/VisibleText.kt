@@ -61,6 +61,16 @@ fun String.showingInvisibleEntities(): String {
     }
 }
 
+// code 안의 것을 filler로 바꾼다. GitHub는 거기에 적은 이슈 번호를 링크로 만들지 않는다. 줄바꿈은 남긴다.
+fun String.withoutCode(filler: Char): String {
+    val code = CodeSpans(length)
+    PARSER.parse(this).accept(code)
+    return String(CharArray(length) { if (code.contains(it) && this[it] != '\n') filler else this[it] })
+}
+
+// 제목처럼 한 줄에 적을 글. 줄을 바꾸면 그 뒤가 prompt의 다른 절처럼 보인다.
+fun String.onOneLine(): String = withoutInvisibleCharacters().replace('\n', ' ')
+
 private class CodeSpans(length: Int) : AbstractVisitor() {
     private val positions = BitSet(length)
 
