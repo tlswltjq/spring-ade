@@ -56,7 +56,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 // ADE의 작업이 열지 않은 PR을 알아채 판정하고 댓글로 다는 일. agent와 GitHub는 가짜다.
 @Tag("db")
 @Import(OutsidePullRequestTest.Checks::class, MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
-@SpringBootTest(properties = ["ade.app.id=42", "ade.review-gates[0].project=prj_12345678901234567890123456789012", "ade.review-gates[0].mode=ENFORCE", "ade.review-gates[0].approver-id=7", "ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
+@SpringBootTest(properties = ["ade.app.id=42", "ade.review-gates[0].project=prj_12345678901234567890123456789012", "ade.review-gates[0].mode=ENFORCE", "ade.review-gates[0].approver-id=7", "ade.review-gates[1].project=prj_22345678901234567890123456789012", "ade.review-gates[1].approver-id=7", "ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
 class OutsidePullRequestTest(
     @param:Autowired private val checks: Checks,
     @param:Autowired private val testProjects: TestProjects,
@@ -149,6 +149,25 @@ class OutsidePullRequestTest(
         sendReplies.execute()
         track()
         assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("관찰을 시작하기 전에 마친 리뷰는 새 검사를 통과시키지 않고 재검토가 필요하다고 알린다")
+    fun observesExistingReview() {
+        val project = testProjects.create(viewer, id = ProjectId("prj_22345678901234567890123456789012"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(mode = ReviewMode.REVIEW, reviewer = REVIEWER))
+        open(12)
+        val task = review()
+        track()
+        // 관찰 설정을 처음 켠 상태로 돌아간다. 앞서 끝난 리뷰 기록은 남아 있다.
+        jdbcClient.sql("delete from review_gate").update()
+        checks.published = null
+        track(2)
+        val result = checkNotNull(checks.published).record.result
+        assertEquals(GateStatus.ACTION_REQUIRED, result.review)
+        assertFalse(result.allowed)
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue(pullRequests.merged.isEmpty())
     }
 
     private var blocked = false

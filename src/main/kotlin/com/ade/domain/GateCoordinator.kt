@@ -138,9 +138,15 @@ class GateCoordinator(
         if (!ci.passed) return block("필수 CI 작업이 실패했거나 누락됐습니다.").copy(ci = ci.run)
         judge.findUnready(c)?.let { return wait(it.reason) }
         val all = fixes.findAll(task.id)
-        val reviews = all.filter {
+        val matching = all.filter {
             val cause = it.cause as? FixCause.MergeReview
-            it.number > seed.afterFix && it.headCommit == head && cause != null && cause.reviewer == policy.reviewer && cause.isAgainst(task)
+            it.headCommit == head && cause != null && cause.reviewer == policy.reviewer && cause.isAgainst(task)
+        }
+        val reviews = matching.filter { it.number > seed.afterFix }
+        if (settings.mode == GateMode.OBSERVE && reviews.isEmpty() && matching.lastOrNull()?.finishedAt != null) {
+            return wait("관찰을 시작하기 전의 리뷰입니다. 재검토를 요청하거나 새 커밋을 올려 주세요.").let {
+                it.copy(result = it.result.copy(review = GateStatus.ACTION_REQUIRED, policy = GateStatus.ACTION_REQUIRED))
+            }
         }
         val files = github.findChanges(repository, ctx.branch, head)
         val lastReview = reviews.lastOrNull()
