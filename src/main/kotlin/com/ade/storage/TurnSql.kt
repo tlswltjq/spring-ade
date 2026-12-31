@@ -100,7 +100,7 @@ object TurnSql {
             "t.status = 'QUEUED' and not $PROCEEDS and not ${registered(local, defaultAgent)}" to Turn.AGENT,
             "t.status = 'QUEUED'" to Turn.QUEUE,
             // 여기부터 열린 PR이다. 밖에서 연 것은 판정하거나 병합까지 한다(OutsidePullRequestReviewer). 충돌이나 CI의 실패도 올린 쪽이 고치고, 맡지 않기로 했으면 할 일이 없다.
-            "$OUTSIDE and coalesce(rule.outside = 'OFF', true)" to Turn.ENDED,
+            "$OUTSIDE and coalesce(rule.mode = 'OFF', true)" to Turn.ENDED,
             "$OUTSIDE and $UNREAD" to Turn.UNREAD,
             "$OUTSIDE and exists (select 1 from inquiry asked where asked.subject_kind = 'TASK' and asked.subject_id = t.id and asked.status = 'OPEN')" to Turn.ANSWER,
             "$OUTSIDE and coalesce(progress.status = 'RETURNED', false)" to Turn.AUTHOR,
@@ -110,7 +110,7 @@ object TurnSql {
             OUTSIDE to Turn.CHECK,
             // 앞의 PR이 병합되면 ADE가 충돌을 푼다. 그때까지 CI는 보지 않는다.
             "$AUTO and p.conflicted and coalesce(progress.reason = '${AutoMergeState.CONFLICT_WAITING}', false) and ${TaskSql.GOAL_READY} and not $UNREAD" to Turn.MERGE,
-            // 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합을 켰어도 사람이 시켜야 푼다.
+            // 목표의 PR은 ADE가 충돌을 풀고(ConflictFixStarter), 풀지 못하면 자동 병합이 넘긴다. 다른 PR은 자동 병합하는 프로젝트에서도 사람이 시켜야 푼다.
             "p.conflicted and not ($AUTO and t.goal_id is not null and not $HANDED)" to Turn.CONFLICT,
             // 켜져 있어도 CI를 더 고치지 않으면 사람을 기다린다(CiFixStarter. 고치기를 시작하면 바로 PR_OPENED가 아니다).
             "p.ci_status in ('FAILED', 'STOPPED')" to Turn.CI,
@@ -167,10 +167,10 @@ object TurnSql {
 
     private const val OUTSIDE = "t.kind = 'REVIEW'"
 
-    // 자동 병합이 보는 PR. 고치다 취소한 것은 보지 않는다(AutoMerger).
-    private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and (not rule.goal_only or t.goal_id is not null), false))"
+    // ADE가 연 PR 가운데 리뷰하거나 병합까지 맡은 것. 고치다 취소한 것은 보지 않는다(AutoMerger).
+    private const val AUTO = "(t.status = 'PR_OPENED' and coalesce(rule.mode <> 'OFF', false))"
 
-    private const val HANDED = "(t.status = 'PR_OPENED' and coalesce(rule.enabled and progress.status = 'HELD', false))"
+    private const val HANDED = "(t.status = 'PR_OPENED' and coalesce(rule.mode <> 'OFF' and progress.status = 'HELD', false))"
 
     private const val UNREAD = "greatest(coalesce(progress.updated_at, p.opened_at), t.updated_at) < utc_timestamp(6) - interval 1 hour"
 

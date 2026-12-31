@@ -37,7 +37,7 @@ class TaskPreparer(
         // 지금의 기준 branch와 견주게 된다. 그대로 하면 옛 기준 branch의 판정으로 적힌다.
         if (isOutside && (fix?.cause as? FixCause.MergeReview)?.isAgainst(claimed.task) != true) throw FixDroppedException("기다리는 사이에 기준 브랜치가 바뀌어 리뷰하지 않았습니다.")
         when {
-            fix != null -> fixGuard.requireOpen(claimed.task)
+            fix != null -> fixGuard.requireOpen(claimed.task, fix)
             !isPlan -> pullRequests.find(claimed.task)?.let { throw PullRequestExistsException(it) }
         }
         val history: TaskHistory = taskReader.readHistory(claimed.task.id)

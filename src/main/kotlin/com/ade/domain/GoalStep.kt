@@ -73,7 +73,7 @@ enum class GoalObstacle(
         const val FINISH = "끝난 것으로 한다"
 
         // 자동 병합이 스스로 멈췄을 때 PERSON의 이유. 병합한 뒤 CI가 실패했으면, 열린 PR을 병합할 때 깨진 것 위에 더 쌓인다.
-        const val HALTED = "자동 병합이 중단된 원인을 먼저 해결하고 다시 켜 주세요. 이후 남은 PR이 병합되면 답변하지 않아도 이어서 진행합니다."
+        const val HALTED = "자동 병합이 중단된 원인을 먼저 해결하고 '판정하고 병합'을 다시 선택해 주세요. 이후 남은 PR이 병합되면 답변하지 않아도 이어서 진행합니다."
 
         // 나눈 이슈가 상한을 넘었을 때의 계속하라는 선택지(GoalPlanRecorder).
         const val MORE_ISSUES = "계속한다. 처음에 정한 상한만큼 더 한다"

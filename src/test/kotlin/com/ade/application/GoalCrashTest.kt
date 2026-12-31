@@ -36,6 +36,7 @@ import com.ade.domain.Publication
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.RepositoryRef
+import com.ade.domain.ReviewMode
 import com.ade.domain.SubmissionKey
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -143,7 +144,7 @@ class GoalCrashTest(
         registerAgent.execute(testAgent())
         project = testProjects.create(viewer)
         // 켜지 않으면 PR이 병합된 것을 읽기 전에 죽었을 때, 사람이 병합할 PR이 남았다고 한 번 더 묻는다.
-        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true, goalOnly = true))
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE, goalOnly = true))
         key = SubmissionKey(UUID.randomUUID().toString())
         ciRuns.status = { CiStatus.PASSED }
         pullRequests.find = { task: Task -> opened[task.id.value] }

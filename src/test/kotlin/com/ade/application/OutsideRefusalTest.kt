@@ -6,9 +6,9 @@ import com.ade.domain.AgentResult
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
 import com.ade.domain.Remark
+import com.ade.domain.ReviewMode
 import com.ade.domain.Viewer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -81,7 +81,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
             val project: Project = start()
             lead("/ade 2 환불이 두 번 나갑니다")
             if (answersFirst) answer(1)
-            chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "other-dev")
+            chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "other-dev")
             say("/ade 확인했습니다", login = AUTHOR, association = "NONE")
             settle()
             assertTrue(isAsking() && "환불이 두 번 나갑니다" in comments.written.last(), comments.written.last())
@@ -314,7 +314,7 @@ class OutsideRefusalTest : OutsidePullRequestAppTest() {
     // 리뷰어가 넘겨 lead-dev에게 물은 데까지 한다. 다음 리뷰부터는 통과한다.
     private fun start(): Project {
         val project: Project = turnOn()
-        chooseOutsideReview.execute(viewer, project.id, OutsideReview.MERGE, "lead-dev")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE, "lead-dev")
         hold()
         open(12)
         track()

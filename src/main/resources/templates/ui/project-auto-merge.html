@@ -7,35 +7,25 @@
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span></p>
   <div class="list-head"><h2>자동 병합</h2> <span id="state" class="badge" th:classappend="|tone-${page.badge.tone}|" th:text="${page.badge.label}">켜짐</span></div>
   <p class="alert" role="alert" id="halted" th:if="${page.halted != null}"><strong>자동 병합을 멈췄습니다.</strong> <span th:text="${page.halted}">PR #3 병합 뒤 기준 브랜치의 CI가 실패했습니다.</span></p>
-  <p id="status" th:text="${page.status}">꺼져 있습니다. 모든 PR을 사람이 병합합니다.</p>
+  <p id="status" th:text="${page.status}">PR을 리뷰하지 않습니다. 모든 PR을 직접 검토하고 병합합니다.</p>
   <p class="muted" id="limits" th:text="${page.limits}">파일 10개나 300줄을 넘으면 심층 리뷰를 추가로 진행합니다. 보호 경로의 파일을 변경하면 직접 확인을 요청합니다.</p>
-  <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 켤 수 있습니다.</span> <a href="/ui/agents/new">에이전트 추가</a></p>
-  <form method="post" th:if="${page.enabled}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><button id="off">끄기</button></form>
-  <div class="actions row" th:unless="${page.enabled}">
-    <form method="post" th:if="${page.obstacle == null}" th:action="@{/ui/projects/{id}/auto-merge/on(id=${page.head.id})}">
-      <input type="hidden" name="version" th:value="${page.version}">
-      <button id="on" class="primary">켜기</button>
-    </form>
-    <!--/* 켜거나 이 버튼을 누를 때까지 할 일에 남는다. */-->
-    <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/off(id=${page.head.id})}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-off">끈 채로 두기</button></form>
-  </div>
-  <section id="outside">
-    <h2>외부 PR</h2>
-    <p id="outside-status" th:text="${page.outsideStatus}">맡지 않습니다. 사람이나 다른 AI가 생성한 PR은 확인하지 않습니다.</p>
-    <form method="post" class="fields" th:action="@{/ui/projects/{id}/auto-merge/outside(id=${page.head.id})}">
-      <div class="short">
-        <label for="outside-choice">맡을 일</label>
-        <select id="outside-choice" name="outside" aria-describedby="outside-hint"><option th:each="choice : ${page.outsideChoices}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">판정만</option></select>
-        <p id="outside-hint" class="hint">프로젝트의 기준 브랜치를 대상으로 하는 PR을 CI가 통과한 커밋마다 리뷰합니다. 아래 자동 병합 규칙을 똑같이 적용하며, 이미 열려 있는 PR도 포함합니다. 초안 PR과 fork에서 생성한 PR은 제외합니다. PR의 코드를 수정하거나 이 서버에서 실행하지 않습니다. 리뷰할 때마다 에이전트 비용이 발생합니다.</p>
-      </div>
-      <div class="short">
-        <label for="decision-maker">최종 결정권자의 GitHub 이름</label>
-        <input id="decision-maker" name="decisionMaker" maxlength="40" autocapitalize="none" autocomplete="off" spellcheck="false" th:value="${page.decisionMaker}" th:placeholder="${page.defaultDecisionMaker}" aria-describedby="decision-maker-hint">
-        <p id="decision-maker-hint" class="hint">'판정하고 병합'을 선택하면 결정이 필요한 사항이 있을 때 PR에서 이 사용자에게 알립니다. GitHub에서는 이 사용자의 답변만 받습니다. 저장소에 권한이 있는 사람이어야 합니다. 비워 두면 <span th:text="${page.defaultDecisionMaker}">tlswltjq</span>입니다.</p>
-      </div>
-      <div class="actions"><button id="outside-save">저장</button></div>
-    </form>
-  </section>
+  <p class="empty" id="obstacle" th:if="${page.obstacle != null}"><span th:text="${page.obstacle}">코드를 쓰는 에이전트를 먼저 등록해야 PR을 리뷰할 수 있습니다.</span> <a href="/ui/agents/new">에이전트 추가</a></p>
+  <!--/* 병합까지 다시 맡기거나 이 버튼을 누를 때까지 할 일에 남는다. */-->
+  <form method="post" th:if="${page.halted != null}" th:action="@{/ui/projects/{id}/auto-merge/mode(id=${page.head.id})}"><input type="hidden" name="mode" th:value="${page.mode}"><input type="hidden" name="seen" th:value="${page.version}"><button id="keep-halted">이대로 두기</button></form>
+  <form method="post" class="fields" th:action="@{/ui/projects/{id}/auto-merge/mode(id=${page.head.id})}">
+    <input type="hidden" name="seen" th:value="${page.version}">
+    <div class="short">
+      <label for="mode">PR 리뷰와 병합</label>
+      <select id="mode" name="mode" aria-describedby="mode-hint"><option th:each="choice : ${page.modes}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">판정만</option></select>
+      <p id="mode-hint" class="hint">ADE가 생성한 PR과 외부 PR에 똑같이 적용하며, 이미 열려 있는 PR도 포함합니다. CI가 통과한 커밋마다 리뷰합니다. ADE가 생성한 PR은 리뷰에서 지적된 사항을 한 번 수정하고 다시 리뷰합니다. 외부 PR은 코드를 수정하거나 이 서버에서 실행하지 않습니다. 초안 PR과 fork에서 생성한 PR은 제외합니다. 리뷰할 때마다 에이전트 사용 비용이 발생합니다.</p>
+    </div>
+    <div class="short">
+      <label for="decision-maker">최종 결정권자의 GitHub 이름</label>
+      <input id="decision-maker" name="decisionMaker" maxlength="40" autocapitalize="none" autocomplete="off" spellcheck="false" th:value="${page.decisionMaker}" th:placeholder="${page.defaultDecisionMaker}" aria-describedby="decision-maker-hint">
+      <p id="decision-maker-hint" class="hint">'판정하고 병합'을 선택하면 외부 PR에 결정이 필요한 사항이 있을 때 PR에서 이 사용자에게 알립니다. GitHub에서는 이 사용자의 답변만 받습니다. 저장소에 권한이 있는 사람이어야 합니다. 비워 두면 <span th:text="${page.defaultDecisionMaker}">tlswltjq</span>입니다.</p>
+    </div>
+    <div class="actions"><button id="mode-save" class="primary">저장</button></div>
+  </form>
   <section id="missing-paths" th:if="${page.missingPaths != null}">
     <h2>규칙에 없는 보호 경로</h2>
     <p>기본값에는 있지만 이 프로젝트의 규칙에는 없습니다. 이런 파일을 변경한 PR도 자동 병합 범위에 들면 직접 확인하지 않고 병합될 수 있습니다. 의도적으로 제외했다면 그대로 두셔도 됩니다.</p>
@@ -47,9 +37,9 @@
   </section>
   <section id="preview" th:if="${page.preview != null}">
     <h2>열린 PR</h2>
-    <p class="muted" id="preview-summary" th:text="${page.preview.summary}">켜면 ADE가 main에 연 PR 3개가 바로 이 규칙을 따릅니다(병합 후보 1, 직접 확인 1, 확인 전 1).</p>
+    <p class="muted" id="preview-summary" th:text="${page.preview.summary}">'판정하고 병합'으로 바꾸면 ADE가 main에 연 PR 3개가 바로 이 규칙을 따릅니다(병합 후보 1, 직접 확인 1, 확인 전 1).</p>
     <table class="tasks">
-      <thead><tr><th scope="col">PR</th><th scope="col">켜면</th><th scope="col">작업</th></tr></thead>
+      <thead><tr><th scope="col">PR</th><th scope="col">바꾸면</th><th scope="col">작업</th></tr></thead>
       <tbody>
         <tr th:each="row : ${page.preview.rows}">
           <td class="what">
@@ -109,30 +99,28 @@
   <section>
     <h2>작동 방식</h2>
     <ol class="choices">
-      <li>CI를 통과한 PR의 변경 파일이 규칙을 충족하는지 확인합니다. 보호 경로를 변경했거나 변경 내용을 텍스트로 확인할 수 없으면 PR에 이유를 남기고 직접 확인을 요청합니다.</li>
-      <li>기준 브랜치에 새 커밋이 있으면 PR에 병합하고 CI 결과를 다시 기다립니다.</li>
+      <li>CI가 통과하기를 기다립니다. 자동 병합할 수 있는 PR인데 기준 브랜치에 새 커밋이 있으면, PR에 병합하고 CI 결과를 다시 기다립니다.</li>
       <li>코드를 작성하지 않은 에이전트가 리뷰하고 변경 등급을 매깁니다. 담당자의 판단이 필요한 사항이 있으면 직접 확인을 요청합니다. 검증이나 리뷰를 완료하지 못하면 5분 뒤 다시 시도합니다.</li>
-      <li>자동 병합 범위에 드는 PR이면 계속 진행하고, 아니면 리뷰 결과와 함께 직접 확인을 요청합니다. T3(기존 사용 방식 변경)와 T4(새로운 개념 도입)는 항상 직접 확인을 요청합니다. 목표로 생성한 PR과 'ade' 라벨로 맡긴 이슈의 PR도 같습니다.</li>
+      <li>'판정만'을 선택했거나, 자동 병합 범위를 벗어났거나, 보호 경로를 변경했으면 리뷰 결과와 함께 직접 확인을 요청합니다. T3(기존 사용 방식 변경)와 T4(새로운 개념 도입)는 항상 직접 확인을 요청합니다. 목표로 생성한 PR과 'ade' 라벨로 맡긴 이슈의 PR도 같습니다.</li>
       <li>설정된 크기를 넘었거나 테스트 파일을 삭제했으면 심층 리뷰를 추가로 진행합니다. 이 리뷰도 통과해야 병합합니다.</li>
       <li>리뷰한 그 커밋을 병합합니다. 이 작업을 기다리던 다음 작업이 시작됩니다.</li>
     </ol>
-    <p class="muted">ADE가 생성한 PR에 사람이 커밋을 추가하거나 의견을 남기면 자동 병합하지 않습니다. 외부 PR은 리뷰를 먼저 진행하고, 결정이 필요한 사항은 최종 결정권자에게 확인을 요청합니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
+    <p class="muted">ADE가 생성한 PR에 사람이 커밋을 추가하거나 의견을 남기면 자동 병합하지 않습니다. 외부 PR에서 결정이 필요한 사항은 최종 결정권자에게 확인을 요청합니다. 리뷰에 쓴 비용도 작업의 비용 상한에 포함됩니다.</p>
   </section>
 
   <details id="rules" th:open="${page.unsaved}">
     <summary>규칙</summary>
     <form method="post" class="fields" th:attr="data-unsent=${page.unsaved} ? 'true'" th:action="@{/ui/projects/{id}/auto-merge(id=${page.head.id})}">
       <input type="hidden" name="version" th:value="${page.version}">
-      <input type="hidden" name="enabled" th:value="${page.enabled}">
       <div class="short">
         <label for="goalOnly">병합할 PR</label>
         <select id="goalOnly" name="goalOnly" aria-describedby="target-hint"><option th:each="choice : ${page.targets}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">모든 PR</option></select>
-        <p id="target-hint" class="hint">'목표로 생성한 PR만'을 선택하면 이슈를 직접 맡겨 생성한 PR은 직접 병합해야 합니다.</p>
+        <p id="target-hint" class="hint">'목표로 생성한 PR만'을 선택하면 다른 PR은 판정만 하고, 병합은 직접 진행해야 합니다.</p>
       </div>
       <div class="short">
         <label for="scope">자동 병합 범위</label>
         <select id="scope" name="scope" aria-describedby="scope-hint"><option th:each="choice : ${page.scopes}" th:value="${choice.value}" th:selected="${choice.selected}" th:text="${choice.label}">문서만</option></select>
-        <p id="scope-hint" class="hint">'문서만'을 선택하면 Markdown 같은 문서 파일만 변경한 T1 PR을 자동 병합합니다. 코드 파일은 주석만 변경해도 승인이 필요합니다. T3와 T4는 어느 범위를 선택해도 승인이 필요합니다. 외부 PR에 '판정하고 병합'을 선택했을 때도 같은 범위를 적용합니다.</p>
+        <p id="scope-hint" class="hint">'문서만'을 선택하면 Markdown 같은 문서 파일만 변경한 T1 PR을 자동 병합합니다. 코드 파일은 주석만 변경해도 승인이 필요합니다. T3와 T4는 어느 범위를 선택해도 승인이 필요합니다.</p>
       </div>
       <div class="short">
         <label for="reviewer">검토자</label>

@@ -85,7 +85,7 @@ fun waitOf(summary: TaskSummary): String? = when (summary.turn.turn) {
     Turn.LIMIT -> "목표가 이어 가면 다시 합니다"
     Turn.PAUSED -> "프로젝트가 멈춰 있어 기다립니다"
     Turn.CHECK -> "CI가 끝나기를 기다립니다"
-    Turn.MERGE -> "ADE가 병합 여부를 확인하고 있습니다"
+    Turn.MERGE -> "ADE가 PR을 확인하고 있습니다"
     Turn.AUTHOR -> "PR을 올린 쪽이 고치기를 기다립니다"
     Turn.GOAL -> "목표에서 다시 진행하거나 화면에서 확인을 요청합니다"
     else -> null

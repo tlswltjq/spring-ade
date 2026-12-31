@@ -23,12 +23,12 @@ import com.ade.domain.IssueAuthor
 import com.ade.domain.MergeScope
 import com.ade.domain.Mergeability
 import com.ade.domain.OpenPullRequest
-import com.ade.domain.OutsideReview
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import com.ade.domain.Turn
 import com.ade.domain.Viewer
@@ -55,7 +55,7 @@ abstract class OutsidePullRequestAppTest {
     protected lateinit var registerAgent: RegisterAgent
 
     @Autowired
-    protected lateinit var chooseOutsideReview: ChooseOutsideReview
+    protected lateinit var chooseReviewMode: ChooseReviewMode
 
     @Autowired
     protected lateinit var saveAutoMerge: SaveAutoMerge
@@ -165,9 +165,9 @@ abstract class OutsidePullRequestAppTest {
         pass()
     }
 
-    protected fun turnOn(outside: OutsideReview = OutsideReview.MERGE, owner: String = me): Project = testProjects.create(viewer, name = "$owner/sample").also {
+    protected fun turnOn(outside: ReviewMode = ReviewMode.MERGE, owner: String = me): Project = testProjects.create(viewer, name = "$owner/sample").also {
         saveAutoMerge.execute(viewer, it.id, getAutoMerge.execute(viewer, it.id).copy(reviewer = REVIEWER, scope = MergeScope.SMALL_CHANGES))
-        chooseOutsideReview.execute(viewer, it.id, outside)
+        chooseReviewMode.execute(viewer, it.id, outside)
     }
 
     // PR을 열고 리뷰까지 한다.

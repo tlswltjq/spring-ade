@@ -23,16 +23,17 @@ import com.ade.domain.GoalObstacle
 import com.ade.domain.GoalOutcome
 import com.ade.domain.GoalPlannerRegistrar
 import com.ade.domain.GoalProgressReader
+import com.ade.domain.GoalQuestions
 import com.ade.domain.GoalRound
 import com.ade.domain.GoalSpending
 import com.ade.domain.GoalStatus
 import com.ade.domain.GoalStep
 import com.ade.domain.GoalStepChooser
 import com.ade.domain.GoalView
-import com.ade.domain.GoalQuestions
 import com.ade.domain.Project
 import com.ade.domain.ProjectCatalog
 import com.ade.domain.Publication
+import com.ade.domain.ReviewMode
 import com.ade.domain.SubmissionKey
 import com.ade.domain.TaskId
 import com.ade.domain.TaskReader
@@ -115,7 +116,7 @@ class AdvanceGoalsTest(
         ciRuns.status = { CiStatus.PASSED }
         listOf(AUTHOR, FakeGoalConfiguration.PLANNER).forEach { registerAgent.execute(testAgent(name = it)) }
         project = testProjects.create(viewer)
-        jdbcClient.sql("insert into project_auto_merge (project_id, enabled, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, true, 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
+        jdbcClient.sql("insert into project_auto_merge (project_id, mode, reviewer, merge_method, max_files, max_lines, protected_paths, version, updated_at) values (?, 'MERGE', 'merge-reviewer', 'MERGE', 10, 300, '', 1, now(6))").param(project.id.value).update()
         goal = begin("로그인에 실패하면 이유를 보여 준다")
     }
 
@@ -456,7 +457,7 @@ class AdvanceGoalsTest(
         assertEquals(1, stepUntilWaiting())
         assertEquals(GoalObstacle.PERSON.reason, asked().second)
         val reason = "PR #9 병합 후 기준 브랜치의 CI가 실패했습니다. 문제를 수정하거나 롤백한 뒤 다시 켜 주세요."
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = ?").param(reason).update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = ?").param(reason).update()
         assertEquals(0, stepUntilWaiting())
         assertTrue(reason in asked().first, asked().first)
         assertEquals(GoalObstacle.HALTED, asked().second)
@@ -465,7 +466,7 @@ class AdvanceGoalsTest(
         assertEquals(0, stepUntilWaiting())
         assertTrue("롤백 PR: #10" in asked().first, asked().first)
 
-        jdbcClient.sql("update project_auto_merge set enabled = true, halted_reason = null").update()
+        jdbcClient.sql("update project_auto_merge set mode = 'MERGE', halted_reason = null").update()
         assertEquals(0, stepUntilWaiting())
         assertEquals(GoalObstacle.PERSON.reason, asked().second)
         assertEquals(1, questions.findAll(goal.id).size)
@@ -481,7 +482,7 @@ class AdvanceGoalsTest(
         plan(GoalOutcome.ISSUES, listOf(null))
         stepUntilWaiting()
         jdbcClient.sql("update task set status = 'CANCELED' where issue_number = 101").update()
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = '멈춘 까닭'").update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = '멈춘 까닭'").update()
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
         assertEquals(GoalObstacle.PERSON.reason, rows("select reason from inquiry where status = 'OPEN'").single())
@@ -600,7 +601,7 @@ class AdvanceGoalsTest(
     }
 
     @Test
-    @DisplayName("목표의 PR만 병합하는데 목표 밖의 PR을 기다리면, 오래 기다리지 않고 직접 병합하라고 묻는다")
+    @DisplayName("목표의 PR만 병합하는데 목표 밖의 PR을 기다리면, 리뷰를 마쳐 넘겼을 때 직접 병합하라고 묻는다. PR을 리뷰하지 않는 프로젝트면 바로 묻는다")
     fun asksToMergeOutsidePullRequest() {
         stepUntilWaiting()
         plan(GoalOutcome.ISSUES, listOf(null))
@@ -609,8 +610,12 @@ class AdvanceGoalsTest(
         openPullRequest(7, "OPEN")
         jdbcClient.sql("insert into task_prior (prior_id, task_id) values (?, ?)").params(outside, taskOf(101)).update()
         assertEquals("RUNNING null", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
-        jdbcClient.sql("update project_auto_merge set goal_only = true").update()
-        assertEquals("PERSON 선행 작업의 PR #107: 자동 병합이 목표의 PR만 병합하므로 직접 병합해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        jdbcClient.sql("update project_auto_merge set mode = 'OFF'").update()
+        assertEquals("PERSON 선행 작업의 PR #107: ADE가 PR을 리뷰하거나 병합하지 않는 프로젝트라 직접 병합해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        jdbcClient.sql("update project_auto_merge set mode = 'MERGE', goal_only = true").update()
+        assertEquals("RUNNING null", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
+        hold(7, "병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.")
+        assertEquals("PERSON 선행 작업의 PR #107: 병합 가능하다고 판정했습니다. 병합은 직접 진행해야 합니다.", goalProgressReader.read(read()).last().let { "${it.state} ${it.reason}" })
         stepUntilWaiting()
         assertEquals(GoalObstacle.PERSON.question, openQuestion())
     }
@@ -710,11 +715,11 @@ class AdvanceGoalsTest(
         jdbcClient.sql("delete from project_auto_merge").update()
         begin("로그인에 실패하면 이유를 보여 준다")
         assertEquals(0, jdbcClient.sql("select count(*) from project_auto_merge").query(Int::class.java).single())
-        assertFalse(autoMergeRepository.findPolicy(project.id).enabled)
+        assertEquals(ReviewMode.OFF, autoMergeRepository.findPolicy(project.id).mode)
     }
 
     @Test
-    @DisplayName("자동 병합이 꺼져 있거나 CI를 더 고치지 않으면 사람을 기다리는 것으로 본다")
+    @DisplayName("PR을 리뷰하지 않는 프로젝트거나 CI를 더 고치지 않으면 사람을 기다리는 것으로 본다. 판정만 하면 리뷰를 마칠 때까지 기다린다")
     fun waitsForPersonWithoutAutoMerge() {
         stepUntilWaiting()
         plan(GoalOutcome.ISSUES, listOf(null))
@@ -730,7 +735,12 @@ class AdvanceGoalsTest(
         stepUntilWaiting()
         assertEquals("ACTIVE 1", describe())
         jdbcClient.sql("update task set status = 'PR_OPENED', updated_at = now(6) where issue_number = 101").update()
-        jdbcClient.sql("update project_auto_merge set enabled = false").update()
+        jdbcClient.sql("update pull_request set ci_status = 'PASSED'").update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW'").update()
+        stepUntilWaiting()
+        assertEquals("ACTIVE 1", describe())
+        assertFalse(view().willMerge)
+        jdbcClient.sql("update project_auto_merge set mode = 'OFF'").update()
         stepUntilWaiting()
         assertEquals("ASKING 1", describe())
         assertFalse(view().willMerge)

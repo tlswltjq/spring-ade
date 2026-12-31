@@ -7,8 +7,8 @@ import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.InquiryChoice
 import com.ade.domain.InquiryId
-import com.ade.domain.OutsideReview
 import com.ade.domain.Project
+import com.ade.domain.ReviewMode
 import com.ade.domain.TaskId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -213,7 +213,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     @DisplayName("등급을 물은 질문을 거둔 뒤에 운영자가 다른 판정을 두고 시킨 것은 그 등급을 정한 것이 아니다")
     fun keepsGradeOfWithdrawnQuestion() {
         pullRequests.files = { MANY_FILES.take(1) }
-        chooseOutsideReview.execute(viewer, turnOn().id, OutsideReview.MERGE, "lead-dev")
+        chooseReviewMode.execute(viewer, turnOn().id, ReviewMode.MERGE, "lead-dev")
         review(HIGH)
         val task: TaskId = open(12)
         track()
@@ -511,7 +511,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     @Test
     @DisplayName("판정만 하는 프로젝트에서도 큰 PR은 깊은 리뷰를 한 뒤 한 번만 알린다. 병합하지 않고, 등급이 높으면 직접 볼 것으로 적는다")
     fun reportsAfterDeepReview() {
-        turnOn(OutsideReview.REVIEW)
+        turnOn(ReviewMode.REVIEW)
         val task: TaskId = open(12)
         track()
         assertEquals(0, comments.written.size)
@@ -531,7 +531,7 @@ class OutsideDeepReviewTest : OutsidePullRequestAppTest() {
     @DisplayName("판정만 하는 프로젝트에서 올린 쪽이 다시 시켜 통과하면, 앞에서 넘긴 것과 높은 등급을 직접 볼 것으로 적는다")
     fun reportsEarlierHold() {
         pullRequests.files = { MANY_FILES.take(1) }
-        turnOn(OutsideReview.REVIEW)
+        turnOn(ReviewMode.REVIEW)
         listOf("결제 규칙이 바뀐다.\nVERDICT: HOLD" to "이전 리뷰에서 담당자의 결정이 필요하다고 한 사항이 아직 결정되지 않았습니다.", HIGH to "이전 리뷰 결과입니다. 등급이 T3(기존 사용 방식 변경)입니다.").forEachIndexed { index, (report, told) ->
             review(report)
             if (index == 0) open(12) else push(12, 2).also { runReview() }

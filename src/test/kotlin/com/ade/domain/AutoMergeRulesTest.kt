@@ -161,7 +161,7 @@ class AutoMergeRulesTest {
 
     private fun doubt(vararg files: ChangedFile): String? = AutoMergeRules(policy(AutoMergePolicy.DEFAULT.protectedPaths)).findDoubt(files.toList())
 
-    private fun policy(paths: List<String>) = AutoMergePolicy(enabled = true, "reviewer", MergeMethod.MERGE, maxFiles = 10, maxLines = 300, paths, version = 1)
+    private fun policy(paths: List<String>) = AutoMergePolicy(ReviewMode.MERGE, "reviewer", MergeMethod.MERGE, maxFiles = 10, maxLines = 300, paths, version = 1)
 
     private fun changed(path: String, previousPath: String? = null, removed: Boolean = false, lines: Int = 2, patch: String? = "@@ -1 +1 @@\n-a\n+b") = ChangedFile(path, previousPath, removed, lines, patch)
 }

@@ -225,7 +225,7 @@ class IssueRequestSubmitter(
         val starter: GoalIssueStarter? = goalIssueStarter.ifAvailable
         if (starter == null) NO_GOALS else starter.start(repository, comment, after = { goal ->
             issueRequestRepository.append(repository.ref, comment.remark.url, Instant.now(clock))
-            issueReporter.goalStarted(repository.ref, comment, goal, mergesByServer = autoMergeRepository.findPolicy(goal.projectId).enabled)
+            issueReporter.goalStarted(repository.ref, comment, goal, mergesByServer = autoMergeRepository.findPolicy(goal.projectId).mode == ReviewMode.MERGE)
         })
     } catch (e: WorkOverlapException) {
         if (!rechecked && recheckAll(e.overlaps)) startGoal(repository, comment, rechecked = true)

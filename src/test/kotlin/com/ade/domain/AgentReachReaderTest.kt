@@ -30,15 +30,15 @@ class AgentReachReaderTest(
     }
 
     @Test
-    @DisplayName("프로젝트마다 맡는 일을 모은다. 프로젝트에 적지 않았으면 서버의 기본 에이전트가 맡고, 보관한 프로젝트와 꺼 둔 자동 병합은 세지 않는다")
+    @DisplayName("프로젝트마다 맡는 일을 모은다. 프로젝트에 적지 않았으면 서버의 기본 에이전트가 맡고, 보관한 프로젝트와 PR을 리뷰하지 않는 프로젝트의 리뷰어는 세지 않는다")
     fun collectsDuties() {
         val viewer: Viewer = testProjects.viewer()
         registerAll()
         val shop: Project = testProjects.create(viewer, name = "octo/shop")
         activate(shop, "special")
-        turnOn(shop, "reviewer", enabled = true)
+        turnOn(shop, "reviewer", ReviewMode.REVIEW)
         val web: Project = testProjects.create(viewer, name = "octo/web")
-        turnOn(web, "reviewer", enabled = false)
+        turnOn(web, "reviewer", ReviewMode.OFF)
         val old: Project = testProjects.create(viewer, name = "octo/old")
         activate(old, "special")
         jdbcClient.sql("update project set state = 'ARCHIVED' where id = ?").param(old.id.value).update()
@@ -105,8 +105,8 @@ class AgentReachReaderTest(
 
     private fun activate(project: Project, agent: String) = projectRepository.setActiveRevision(project.id, testProjects.addRevision(project, agent).id)
 
-    private fun turnOn(project: Project, reviewer: String, enabled: Boolean) =
-        autoMergeRepository.savePolicy(project.id, AutoMergePolicy.DEFAULT.copy(enabled = enabled, reviewer = reviewer, version = 1), Instant.EPOCH)
+    private fun turnOn(project: Project, reviewer: String, mode: ReviewMode) =
+        autoMergeRepository.savePolicy(project.id, AutoMergePolicy.DEFAULT.copy(mode = mode, reviewer = reviewer, version = 1), Instant.EPOCH)
 
     private fun insertAnalysis(project: Project, status: String) {
         jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at) values (?, ?, ?, 1, 'analyst', ?, now(6))")

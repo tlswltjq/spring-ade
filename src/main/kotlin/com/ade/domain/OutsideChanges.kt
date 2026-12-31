@@ -15,6 +15,6 @@ class OutsideChanges(
     // 규칙으로는 사람이 볼 PR이면 그 까닭 모두. 앞에서 물으며 알린 것은 뒤에 적는다.
     // 판정만 하면 승인 없이 병합하는 PR이 없어 범위를 보지 않는다.
     fun findRuleProblems(candidate: MergeCandidate, files: List<ChangedFile> = read(candidate)): List<RuleProblem> = with(AutoMergeRules(candidate.policy)) {
-        findProblems(files, known = candidate.question?.told.orEmpty()) + listOfNotNull(if (candidate.policy.outside == OutsideReview.MERGE) findOutOfScope(files) else null)
+        findProblems(files, known = candidate.question?.told.orEmpty()) + listOfNotNull(if (candidate.mode == ReviewMode.MERGE) findOutOfScope(files) else null)
     }
 }

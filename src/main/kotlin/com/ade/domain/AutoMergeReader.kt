@@ -38,13 +38,12 @@ class AutoMergeReader(
     fun findAll(tasks: List<TaskId>): Map<TaskId, AutoMergeState> = taskRepository.findAll(tasks).filter { it.projectId != null }.groupBy { checkNotNull(it.projectId) }
         .map { (projectId, group) -> findAll(projectId, group.map { it.id }) }.fold(emptyMap()) { all, found -> all + found }
 
-    // 규칙을 끄면 더 움직이지 않으므로 이미 병합한 것만 있다. 밖에서 연 PR은 따로 켜고 끈다(AutoMergePolicy.outside).
+    // PR을 맡지 않으면 더 움직이지 않으므로 이미 병합한 것만 있다.
     private fun findAll(id: ProjectId, ids: List<TaskId>): Map<TaskId, AutoMergeState> {
         val states: List<AutoMergeState> = autoMergeRepository.findAll(ids)
         if (states.isEmpty()) return emptyMap()
-        val policy: AutoMergePolicy = autoMergeRepository.findPolicy(id)
-        val outside: Set<TaskId> = taskRepository.findAll(states.map { it.taskId }).filter { it.kind == TaskKind.REVIEW }.map { it.id }.toSet()
-        return states.filter { it.status == AutoMergeStatus.MERGED || if (it.taskId in outside) policy.outside != OutsideReview.OFF else policy.enabled }.associateBy { it.taskId }
+        val isOff: Boolean = autoMergeRepository.findPolicy(id).mode == ReviewMode.OFF
+        return states.filter { it.status == AutoMergeStatus.MERGED || !isOff }.associateBy { it.taskId }
     }
 
     companion object {

@@ -22,6 +22,7 @@ import com.ade.domain.AttemptRecord
 import com.ade.domain.AutoMergePolicy
 import com.ade.domain.AutoMergeState
 import com.ade.domain.CheckResult
+import com.ade.domain.ChangedFile
 import com.ade.domain.CiStatus
 import com.ade.domain.FailureCause
 import com.ade.domain.GitHubUnavailableException
@@ -53,6 +54,7 @@ import com.ade.domain.ProjectState
 import com.ade.domain.PullRequestSnapshot
 import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.ReviewMode
 import com.ade.domain.SettingsRejectedException
 import com.ade.domain.Task
 import com.ade.domain.TaskId
@@ -110,7 +112,7 @@ class GoalTasksTest(
     @param:Autowired private val taskRetrier: TaskRetrier,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val saveAutoMerge: SaveAutoMerge,
-    @param:Autowired private val turnOffAutoMerge: TurnOffAutoMerge,
+    @param:Autowired private val chooseReviewMode: ChooseReviewMode,
     @param:Autowired private val getAutoMerge: GetAutoMerge,
     @param:Autowired private val previewAutoMerge: PreviewAutoMerge,
     @param:Autowired private val getTask: GetTask,
@@ -374,41 +376,43 @@ class GoalTasksTest(
     }
 
     @Test
-    @DisplayName("Goal을 시작하며 켠 자동 병합은 Goal의 PR만 병합한다")
+    @DisplayName("Goal의 PR만 병합하는 프로젝트에서 나머지 PR은 리뷰해 판정만 한다")
     fun mergesOnlyGoalPullRequests() {
         goalWithIssues(1)
         turnOn()
         val other: TaskId = open(50)
         val task: TaskId = open(1)
         track(2)
-        assertEquals("PR_OPENED QUEUED", "${status(other)} ${status(task)}")
-        runNextTask.execute()
+        assertEquals("QUEUED QUEUED", "${status(other)} ${status(task)}")
+        repeat(2) { runNextTask.execute() }
         track(3)
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged)
-        assertNull(getTask.execute(other, viewer).autoMerge)
+        assertTrue(autoMerge(other).startsWith("HELD 병합 가능하다고 판정했습니다. 이 프로젝트에서는 목표로 생성한 PR만 자동 병합하므로"), autoMerge(other))
 
         // 규칙의 다른 것을 고치거나 껐다 켜도 Goal의 PR만 병합한다. 켜면 병합된다고 미리 보여 주는 것도 같다.
         fun policy(): AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
         assertTrue(saveAutoMerge.execute(viewer, project.id, policy().copy(maxLines = 200)).goalOnly)
         assertEquals(listOf(other), previewAutoMerge.execute(viewer, project.id).map { it.task.id })
-        assertTrue(turnOffAutoMerge.execute(viewer, project.id).goalOnly)
+        assertTrue(chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF).goalOnly)
         assertEquals(emptyList<TaskId>(), previewAutoMerge.execute(viewer, project.id).map { it.task.id })
-        assertTrue(saveAutoMerge.execute(viewer, project.id, policy().copy(enabled = true)).goalOnly)
+        assertTrue(saveAutoMerge.execute(viewer, project.id, policy().copy(mode = ReviewMode.MERGE)).goalOnly)
         track(2)
-        assertEquals("PR_OPENED", status(other))
-        assertNull(getTask.execute(other, viewer).autoMerge)
+        assertTrue(autoMerge(other).startsWith("HELD 병합 가능하다고 판정했습니다. 이 프로젝트에서는 목표로 생성한 PR만 자동 병합하므로"), autoMerge(other))
 
-        // 사람이 모든 PR로 바꿨다.
+        // 사람이 모든 PR로 바꿨다. 이미 통과한 리뷰를 다시 하지 않는다.
         assertFalse(saveAutoMerge.execute(viewer, project.id, policy().copy(goalOnly = false)).goalOnly)
-        track()
-        assertEquals("QUEUED", status(other))
+        track(2)
+        assertEquals("MERGED", autoMerge(other).substringBefore(' '))
 
         // 병합하려던 중에 되돌리면 사람에게 넘긴다.
+        val last: TaskId = open(51)
+        track()
+        assertEquals("QUEUED", status(last))
         saveAutoMerge.execute(viewer, project.id, policy().copy(goalOnly = true))
         runNextTask.execute()
         track()
-        assertTrue(autoMerge(other).startsWith("HELD 이 프로젝트에서는 목표로 생성한 PR만 자동 병합합니다."), autoMerge(other))
-        assertEquals(1, pullRequests.merged.size)
+        assertTrue(autoMerge(last).startsWith("HELD 병합 가능하다고 판정했습니다. 이 프로젝트에서는 목표로 생성한 PR만 자동 병합하므로"), autoMerge(last))
+        assertEquals(2, pullRequests.merged.size)
     }
 
     @Test
@@ -442,7 +446,7 @@ class GoalTasksTest(
         pullRequests.merge = merge
         jdbcClient.sql("update auto_merge set updated_at = updated_at - interval 6 minute where task_id = ?").param(stuck.value).update()
         track()
-        assertTrue(autoMerge(stuck).startsWith("HELD 이 프로젝트에서는 목표로 생성한 PR만 자동 병합합니다."), autoMerge(stuck))
+        assertTrue(autoMerge(stuck).startsWith("HELD 병합 가능하다고 판정했습니다. 이 프로젝트에서는 목표로 생성한 PR만 자동 병합하므로"), autoMerge(stuck))
         val task: TaskId = open(1)
         track()
         runNextTask.execute()
@@ -505,7 +509,7 @@ class GoalTasksTest(
     @DisplayName("상한에 닿거나 멈춘 Goal의 PR은 병합할 자리를 쥐고 있지 않는다")
     fun releasesSlot() {
         val goal: Goal = goalWithIssues(1)
-        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true, scope = MergeScope.SMALL_CHANGES))
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE, scope = MergeScope.SMALL_CHANGES))
         val task: TaskId = open(1)
         val other: TaskId = open(50)
         track()
@@ -539,7 +543,7 @@ class GoalTasksTest(
         assertEquals(listOf("2 ${commit(2)}"), pullRequests.merged, autoMerge(next))
         assertTrue(autoMerge(left).startsWith("HELD "), autoMerge(left))
         sendReplies.execute()
-        assertEquals(1, comments.written.count { "목표에서 제외됐습니다" in it })
+        assertEquals(1, comments.written.count { "목표로 생성한 PR만 자동 병합하므로" in it })
     }
 
     @Test
@@ -906,11 +910,11 @@ class GoalTasksTest(
     fun foretellsScope() {
         fun expect(scope: MergeScope?) = assertEquals(scope, goalReader.readBoard(project).merging)
         expect(null)
-        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true))
+        saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE))
         expect(MergeScope.DOCUMENTS)
         saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(scope = MergeScope.SMALL_CHANGES))
         expect(MergeScope.SMALL_CHANGES)
-        jdbcClient.sql("update project_auto_merge set enabled = false, halted_reason = 'CI가 실패했다'").update()
+        jdbcClient.sql("update project_auto_merge set mode = 'REVIEW', halted_reason = 'CI가 실패했다'").update()
         expect(null)
     }
 
@@ -923,7 +927,7 @@ class GoalTasksTest(
         forgetReviewer()
         try {
             registerAgent.execute(testAnalyst(name = reviewer))
-            val rejected: SettingsRejectedException = assertThrows(SettingsRejectedException::class.java) { saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true)) }
+            val rejected: SettingsRejectedException = assertThrows(SettingsRejectedException::class.java) { saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE)) }
             assertTrue(reviewer in rejected.reason, rejected.reason)
         } finally {
             forgetReviewer()
@@ -1006,8 +1010,105 @@ class GoalTasksTest(
         assertEquals("PR_OPENED", status(task))
     }
 
+    @Test
+    @DisplayName("보호 경로를 바꿔 사람이 병합할 목표의 PR은 충돌을 해결하는 동안 병합 차례를 차지하지 않는다")
+    fun manualConflictDoesNotTakeTurn() {
+        (1..2).forEach { goalWithIssues(it) }
+        turnOn()
+        pullRequests.files = { listOf(ChangedFile(if (it == 1) "services/payment/Pay.kt" else "src/Name.kt", null, removed = false, lines = 2, patch = "+a")) }
+        val manual: TaskId = open(1)
+        track(2)
+        runNextTask.execute()
+        track(2)
+        assertEquals("HELD 보호 경로의 파일을 변경했습니다: `services/payment/Pay.kt`", autoMerge(manual))
+        // 자동 병합할 PR은 리뷰까지 마치고 기준 branch의 CI만 기다린다.
+        val auto: TaskId = open(2)
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.FAILED else CiStatus.PASSED }
+        conflicted += 1
+        push(1)
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        jdbcClient.sql("update pull_request set checked_at = now(6) where pr_number = 2").update()
+        track(0)
+        track(3)
+        assertFalse(autoMerge(manual).startsWith("ACTIVE"), "${autoMerge(manual)} / ${autoMerge(auto)}")
+    }
+
+    @Test
+    @DisplayName("목표의 PR만 자동 병합할 때, 판정만 하는 다른 PR은 목표의 PR을 막지 않는다")
+    fun judgedDoesNotBlockGoal() {
+        goalWithIssues(1)
+        turnOn()
+        val other: TaskId = open(50)
+        val mine: TaskId = open(1)
+        repeat(4) { track(2); runNextTask.execute(); runNextTask.execute() }
+        track(2)
+        assertEquals(1, pullRequests.merged.size)
+        assertTrue(autoMerge(other).startsWith("HELD"), autoMerge(other))
+    }
+
+    @Test
+    @DisplayName("목표의 PR을 리뷰하려다 껐으면 사람을 기다리고, 다시 켜면 한 번만 리뷰하고 병합한다")
+    fun resumesGoalReview() {
+        val goal: Goal = goalWithIssues(1)
+        turnOn()
+        val task: TaskId = open(1)
+        track()
+        assertEquals("QUEUED", status(task))
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.OFF)
+        track(2)
+        assertEquals("PR_OPENED PERSON", "${status(task)} ${progress(goal)}")
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.MERGE)
+        track(2)
+        assertEquals("QUEUED RUNNING", "${status(task)} ${progress(goal)}")
+        runNextTask.execute()
+        track(2)
+        assertEquals(listOf("DROPPED", "APPROVED"), fixes(task).map { it.substringAfterLast(' ') })
+        assertEquals("1 DONE", "${pullRequests.merged.size} ${progress(goal)}")
+    }
+
+    @Test
+    @DisplayName("리뷰를 통과했지만 GitHub가 병합을 거절해 넘긴 목표의 PR이 충돌하면, 먼저 병합할 PR을 기다린 뒤 푼다")
+    fun waitsForTurnAfterRefusal() {
+        goalWithIssues(1)
+        goalWithIssues(2)
+        turnOn()
+        val refused: TaskId = open(1)
+        track(2)
+        runNextTask.execute()
+        val merge = pullRequests.merge
+        pullRequests.merge = { MergeResult.Refused("Pull Request is not mergeable") }
+        track(2)
+        assertTrue(autoMerge(refused).startsWith("HELD GitHub가 병합을 거절했습니다"), autoMerge(refused))
+        pullRequests.merge = merge
+        ciRuns.status = { if (it == FakePullRequests.BASE) CiStatus.RUNNING else CiStatus.PASSED }
+        val holder: TaskId = open(2)
+        track(2)
+        assertEquals("ACTIVE 기준 브랜치의 CI가 끝나기를 기다립니다.", autoMerge(holder))
+        conflicted += 1
+        changedAt[1] = Instant.now()
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals(listOf("MERGE_REVIEW ${commit(1)} APPROVED"), fixes(refused), "차례가 아닌데 충돌을 풀기 시작했다: ${autoMerge(refused)}")
+    }
+
+    @Test
+    @DisplayName("사람이 커밋을 추가해 사람이 병합할 목표의 PR은 충돌을 해결하는 동안 병합 차례를 차지하지 않는다")
+    fun personCommitConflictDoesNotTakeTurn() {
+        goalWithIssues(1)
+        goalWithIssues(2)
+        turnOn()
+        val touched: TaskId = open(1)
+        pullRequests.personCommits = 1
+        push(1)
+        conflicted += 1
+        workspaceManager.conflict = MergeConflict("CONFLICT (content): Merge conflict in README.md", emptyList())
+        track(2)
+        assertEquals("QUEUED", status(touched))
+        assertFalse(autoMerge(touched).startsWith("ACTIVE"), autoMerge(touched))
+    }
+
     // 목표의 PR만 병합하게 켠다. 테스트의 PR은 코드를 바꾼다.
-    private fun turnOn(): AutoMergePolicy = saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(enabled = true, goalOnly = true, scope = MergeScope.SMALL_CHANGES))
+    private fun turnOn(): AutoMergePolicy = saveAutoMerge.execute(viewer, project.id, AutoMergePolicy.DEFAULT.copy(mode = ReviewMode.MERGE, goalOnly = true, scope = MergeScope.SMALL_CHANGES))
 
     // 병합 전 리뷰의 검증이 한 번 실패하고, 다시 할 때가 됐다.
     private fun failReview() {
