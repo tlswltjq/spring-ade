@@ -83,6 +83,7 @@ class TaskDetailPageTest(
         val long: String = "# 한 일\n\n" + "- **고쳤다** [문서](https://ok.example)\n".repeat(40) + "![x](https://ok.example/x.png)\n<img src=x onerror=alert(1)>"
         attempt("att_1", 1, "SUCCEEDED", finalResponse = "짧은 `글`")
         attempt("att_2", 2, "SUCCEEDED", finalResponse = long)
+        jdbcClient.sql("update task_attempt set review_parts = '묶음 1 <script>검토</script>' where id = 'att_2'").update()
 
         val page: Page = client.get("/ui/tasks/tsk_1")
 
@@ -93,6 +94,7 @@ class TaskDetailPageTest(
         assertFalse("<img" in page.html.substringAfter("<main"))
         val raw: String = page.html.substringAfter("<pre id=\"attempt-2-response-source\">").substringBefore("</pre>")
         assertEquals(long, HtmlUtils.htmlUnescape(raw))
+        assertTrue("묶음별 리뷰 원문" in page.html && "묶음 1 &lt;script&gt;검토&lt;/script&gt;" in page.html, page.html)
     }
 
     @Test
