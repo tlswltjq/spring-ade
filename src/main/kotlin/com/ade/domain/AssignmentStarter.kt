@@ -77,6 +77,7 @@ class AssignmentStarter(
         // ADE가 스스로 라벨을 붙인 뒤에 사람이 등급을 바꿨거나, 작성자가 권한을 잃었을 수 있다.
         if (label.by == null && now.grade?.needsPerson != false) return refuse(repository.ref, now, label, AssignmentCommentWriter.NOT_SMALL)
         if (label.by == null && !isByWriter) return refuse(repository.ref, now, label, AssignmentCommentWriter.AUTHOR_NOT_WRITER)
+        if (label.by == null && now.grade == MergeGrade.T2 && issueTriageRepository.findByIssue(projectId, issue.number)?.result?.lacksCriteria == true) return refuse(repository.ref, now, label, AssignmentCommentWriter.NO_CRITERIA)
         // 차례를 기다리는 사이에 권한을 잃었을 수 있다.
         if (label.by != null && !issueTracker.canWrite(repository.ref, label.by)) return refuse(repository.ref, now, label, assignmentCommentWriter.notWriter(label.by))
         val approved: ApprovedText? = if (isByWriter) null else {
@@ -114,6 +115,8 @@ class AssignmentStarter(
         val isDropped: Boolean = issueFlowRepository.findPolicy(projectId).since?.isAfter(triage.createdAt) == true
         val isLabeled: Boolean = triage.labeledAt != null || triage.finishedAt?.isBefore(Instant.now(clock).minus(TRIAGE_WAIT)) == true
         return when {
+            // 할 일은 분명하고 완료 조건만 확인받지 못했다. 사람이 직접 맡긴 이슈는 이것으로 막지 않는다.
+            triage.result?.decision == TriageDecision.NEEDS_CRITERIA && label.by != null -> LaterDecision.WORK
             questions.any { it.isOpen } -> LaterDecision.AWAITED
             triage.result?.decision == TriageDecision.WORK -> if (isLabeled) LaterDecision.WORK else LaterDecision.AWAITED
             triage.result != null -> LaterDecision.NOT_WORK

@@ -188,6 +188,23 @@ class HttpIssueTrackerTest {
     }
 
     @Test
+    @DisplayName("INTENT.md를 읽는다. 없거나 비어 있으면 null이다. 저장소를 볼 수 없거나 읽지 못하면 없는 것으로 보지 않고 예외다")
+    fun findsIntent() {
+        responses["GET"] = 200 to "{}"
+        assertNull(tracker.findIntent(SAMPLE))
+        responses["GET /contents/INTENT.md"] = 200 to " \n"
+        assertNull(tracker.findIntent(SAMPLE))
+        responses["GET /contents/INTENT.md"] = 200 to "# 의도\n설명"
+        assertEquals("# 의도\n설명", tracker.findIntent(SAMPLE))
+
+        responses["GET /contents/INTENT.md"] = 500 to "{}"
+        assertThrows(RuntimeException::class.java) { tracker.findIntent(SAMPLE) }
+        responses["GET /contents/INTENT.md"] = 404 to "{}"
+        responses["GET"] = 404 to "{}"
+        assertThrows(RuntimeException::class.java) { tracker.findIntent(SAMPLE) }
+    }
+
+    @Test
     @DisplayName("저장소에 없는 라벨은 색과 설명을 정해 만든 뒤 붙인다. 한 번 확인한 라벨은 다시 확인하지 않는다")
     fun addsLabels() {
         responses["GET /labels/bug"] = 200 to "{}"

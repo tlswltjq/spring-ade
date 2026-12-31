@@ -23,6 +23,9 @@ interface IssueTracker {
     // 기본 브랜치의 README. 없으면 null이다.
     fun findReadme(repository: RepositoryRef): String?
 
+    // 기본 브랜치의 INTENT.md. 프로젝트의 의도를 적은 문서다. 없거나 비어 있으면 null이다. 저장소를 볼 수 없으면 예외다.
+    fun findIntent(repository: RepositoryRef): String?
+
     // 이미 붙은 라벨은 그대로 둔다. 저장소에 없는 라벨은 설명과 색을 정해 먼저 만든다. 이슈가 없어졌으면 아무것도 하지 않는다.
     fun addLabels(repository: RepositoryRef, number: Int, labels: Set<IssueLabel>)
 

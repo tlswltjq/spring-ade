@@ -27,6 +27,9 @@ class FakeIssueTracker : IssueTracker {
     @Volatile
     var readme: String? = null
 
+    @Volatile
+    var intent: String? = null
+
     // 지금 붙어 있는 라벨을 마지막으로 붙인 사람.
     val labelers: MutableMap<Pair<Int, IssueLabel>, Labeler> = ConcurrentHashMap()
 
@@ -82,6 +85,7 @@ class FakeIssueTracker : IssueTracker {
         texts.clear()
         calls.clear()
         readme = null
+        intent = null
         failure = null
         broken.clear()
         brokenIssues.clear()
@@ -121,6 +125,11 @@ class FakeIssueTracker : IssueTracker {
     override fun findReadme(repository: RepositoryRef): String? {
         record("findReadme ${repository.name}")
         return readme
+    }
+
+    override fun findIntent(repository: RepositoryRef): String? {
+        record("findIntent ${repository.name}")
+        return intent
     }
 
     override fun findRecentlyClosed(repository: RepositoryRef): List<ClosedIssue> {
