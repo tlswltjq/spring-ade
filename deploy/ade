@@ -25,6 +25,7 @@ usage() {
     cat <<'EOF'
 sudo ade setup     저장소와 token을 묻고, 점검하고, 서버를 켠다
 sudo ade check     설정, Docker, GitHub 권한을 점검한다. 돈도 한도도 쓰지 않는다
+sudo ade security audit owner/repo [--token]  GitHub와 ADE의 보안 설정을 조회합니다
 sudo ade status    버전, 서버와 자원의 상태
 sudo ade ui        현황 화면을 이 창에서 연다. 화살표와 Enter로 움직이고 q로 나온다
 sudo ade logs      서버의 로그. Ctrl+C로 나온다
@@ -454,6 +455,12 @@ swap() {
 # 지금 받아 둔 저장소의 것으로 이 명령과 systemd의 설정을 넣는다.
 install_files() {
     sed "s#@JAVA_HOME@#/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)#" deploy/ade.service > /etc/systemd/system/ade.service
+    # 롤백 대상 버전에 진단 기능이 없을 수도 있습니다.
+    if [[ -f deploy/security_audit.py ]]; then
+        install -D -m 700 deploy/security_audit.py /usr/local/lib/ade-security-audit.py
+    elif [[ ! -f $ROLLING ]]; then
+        fail "보안 진단 파일을 찾을 수 없습니다."
+    fi
     install -m 755 deploy/ade /usr/local/bin/ade
     install -m 644 deploy/ade-backup.service deploy/ade-backup.timer /etc/systemd/system/
     systemctl daemon-reload
@@ -577,7 +584,7 @@ EOF
 }
 
 case ${1:-} in
-    setup | check | status | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
+    setup | check | security | status | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
     *) usage; exit 0 ;;
 esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
@@ -588,6 +595,11 @@ cd "$DIR"
 case $1 in
     setup) setup ;;
     check) check ;;
+    security)
+        [[ ${2:-} == audit ]] || fail "사용법은 sudo ade security audit owner/repo [--token] 입니다."
+        shift 2
+        exec /usr/bin/python3 -I -B /usr/local/lib/ade-security-audit.py "$@"
+        ;;
     status) status ;;
     ui) as_ade w3m "$URL/ui/tasks" ;;
     logs) journalctl -u ade -n 100 -f ;;

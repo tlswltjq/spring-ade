@@ -24,6 +24,9 @@ jobs:
       ADE_REF: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 보안 진단 CLI 테스트
+        working-directory: deploy
+        run: python3 -B -m unittest test_security_audit
       - name: 새 서버처럼 만들기
         run: |
           # runner에 든 Docker를 지워, Ubuntu의 package로 설치하는 길을 확인한다.

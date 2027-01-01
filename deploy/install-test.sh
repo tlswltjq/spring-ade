@@ -25,6 +25,8 @@ sed -e 's#- name:  .*#- name: owner/name#' \
 ade start
 health "처음 켠 뒤"
 ade status
+[[ $(stat -c '%a %U' /usr/local/lib/ade-security-audit.py) == "700 root" ]] || fail "진단 명령 권한 오류"
+[[ $(ade security audit invalid 2>&1 || true) == *"사용법은 sudo ade security audit"* ]] || fail "진단 명령 설치 오류"
 
 # 밖에서 닿는 port가 없어야 한다. ADE가 여는 것은 서버와 DB뿐이다.
 listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')

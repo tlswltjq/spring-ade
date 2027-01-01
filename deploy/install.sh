@@ -28,7 +28,7 @@ old_git() { dpkg --compare-versions "$(git version | awk '{ print $3 }')" lt 2.3
 
 install_packages() {
     step "필요한 프로그램"
-    local packages=(ca-certificates curl git jq nano openjdk-21-jdk-headless w3m)
+    local packages=(ca-certificates curl git jq nano python3 openjdk-21-jdk-headless w3m)
     # 이미 있는 Docker는 건드리지 않는다. Docker의 package와 Ubuntu의 package는 함께 설치되지 않는다.
     command -v docker > /dev/null || packages+=(docker.io docker-buildx docker-compose-v2)
     # 20.04의 Docker package는 26이다. 설치한 뒤에 멈추면 그 Docker가 남아 다시 실행해도 멈춘다.
