@@ -58,8 +58,8 @@ class TriageClaimer(
         if (!projectGate.lockReady(triage.repository) || !issueTriageRepository.lockWaiting(triage.id)) return null
         return when (val reserved: AsideReservation = resourceReserver.reserveAside(agent)) {
             is AsideReservation.Unavailable -> {
-                // 에이전트와 자원은 모든 프로젝트가 함께 쓴다. 초기화될 때를 알면 그때까지 다시 묻지 않는다.
-                issueTriageRepository.postponeAll("${reserved.obstacle.reason.description}.", minOf(reserved.obstacle.until ?: now.plus(RETRY), now.plus(MAX_WAIT)))
+                // 다른 프로젝트는 각자 자원을 예약할 때 한도를 확인한다. 초기화될 때를 알면 그때까지 다시 묻지 않는다.
+                issueTriageRepository.postponeProject(checkNotNull(repository.projectId), "${reserved.obstacle.reason.description}.", minOf(reserved.obstacle.until ?: now.plus(RETRY), now.plus(MAX_WAIT)))
                 null
             }
             is AsideReservation.Reserved -> {
