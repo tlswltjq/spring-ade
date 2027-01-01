@@ -321,6 +321,33 @@ class FixAfterReviewAnswerTest(
         assertEquals("false []", fix(second), "끝난 질문을 가리킨 줄은 열린 질문의 답에 들어 있다")
     }
 
+    @Test
+    @DisplayName("질문이 둘일 때 번호 없이 고른 글과 요청을 맨 앞에 적고 한 질문에만 번호로 답했으면, 앞의 글은 어느 답에도 없으므로 이어서 고친다")
+    fun fixesReviewWithUnclearLead() {
+        val (first: Inquiry, second: Inquiry) = askTwo()
+        review("2\n버튼 색을 파란색으로 바꿔 주세요.\n${first.id.label} 1", id = 9, at = Instant.now().minusSeconds(600))
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR, at = Instant.now().minusSeconds(500))
+        keep()
+        assertTrue(find(second).isOpen && "어느 질문에 대한 답변인지" in lastComment(), "${describe(find(first))} / ${describe(find(second))} / ${lastComment()}")
+        assertEquals("1 이것", describe(find(first)), "번호 없이 고른 글은 어느 질문의 것인지 몰라 넣지 않는다")
+        sayOnPullRequest("2", at = Instant.now().minusSeconds(100))
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR, at = Instant.now().minusSeconds(50))
+        keep()
+        assertEquals("1 이것 / 2 저것", "${describe(find(first))} / ${describe(find(second))}", lastComment())
+        assertEquals("true [REVIEW]", fix(first), "번호 없이 고르며 적은 요청은 어느 답에도 없다")
+    }
+
+    @Test
+    @DisplayName("질문 둘에 번호로 답하고 그 앞에 번호 없이 조건을 적었으면, 조건은 두 답에 모두 들어갔으므로 다시 고치지 않는다")
+    fun doesNotFixReviewWithConditionBeforeAnswers() {
+        val (first: Inquiry, second: Inquiry) = askTwo()
+        review("테스트도 추가해 주세요.\n${first.id.label} 2\n${second.id.label} 1", id = 9, at = Instant.now().minusSeconds(300))
+        unlabelByOwner()
+        keep()
+        assertEquals("2 저것\n덧붙인 말: 테스트도 추가해 주세요. / 1 이것\n덧붙인 말: 테스트도 추가해 주세요.", "${describe(find(first))} / ${describe(find(second))}", lastComment())
+        assertEquals("false []", fix(first), "앞에 적은 조건은 두 질문의 답에 들어 있다")
+    }
+
     // ---- 도구
 
     @Test
