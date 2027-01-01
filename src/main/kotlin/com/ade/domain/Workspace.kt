@@ -71,6 +71,10 @@ interface WorkspaceManager {
     // fix가 있으면 대신하지 않고 PR의 마지막 commit 뒤에 더한다. 기준 branch와 합쳐 시작했으면 둘을 합친 commit이다. 그사이 다른 commit이 더해졌으면 아무것도 바꾸지 않고 FixDroppedException이다.
     fun push(task: Task, message: String, fix: TaskFix? = null): String?
 
+    // 시작한 commit 뒤의 변경분을 patch로 모은다. 일반 텍스트 파일만 담고, 담을 수 없는 것이 하나라도 있거나 maxBytes를 넘으면 전부 담지 않는다(Rejected).
+    // .gitignore가 빼는 파일은 변경분이 아니라 담지 않는다. index를 바꾸므로 작업 공간을 지우기 직전에만 부른다.
+    fun collectUnfinished(task: Task, maxBytes: Int): CollectedChanges
+
     // PR에 이미 있는 이 고치기의 commit. 없으면 null이다. push한 뒤 저장하기 전에 끊겼으면 있다. 그 뒤에 사람이 commit을 더했어도 찾는다.
     fun findPushed(task: Task, fix: TaskFix): String?
 

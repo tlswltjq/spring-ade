@@ -1,6 +1,7 @@
 package com.ade.storage
 
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.CollectedChanges
 import com.ade.domain.CommitAuthor
 import com.ade.domain.FixCause
 import com.ade.domain.FixDroppedException
@@ -1133,6 +1134,51 @@ class GitWorkspaceManagerTest(
         origin.resolve("file.txt").writeText(content)
         git.run(origin, "add", "-A")
         git.run(origin, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", content)
+    }
+
+    @Test
+    @DisplayName("미완성 변경분은 시작한 커밋에 적용할 수 있는 patch로 모으고, .gitignore가 빼는 파일은 담지 않는다")
+    fun collectsUnfinishedChanges() {
+        val workspace: Workspace = manager.prepare(task("tsk_1"))
+        workspace.directory.resolve("file.txt").writeText("하다 만 내용\n")
+        workspace.directory.resolve("NewTest.kt").writeText("class NewTest\n")
+        workspace.directory.resolve(".gitignore").writeText("build.log\n")
+        workspace.directory.resolve("build.log").writeText("결과\n")
+
+        val collected = manager.collectUnfinished(task("tsk_1"), 1024 * 1024) as CollectedChanges.Patch
+
+        assertFalse("build.log\n+++" in collected.patch || "b/build.log" in collected.patch, collected.patch)
+        val restored: Workspace = manager.prepare(task("tsk_2"))
+        assertEquals(manager.startCommit(task("tsk_2")), collected.baseCommit)
+        val patch: Path = temp.resolve("unfinished.patch").also { it.writeText(collected.patch) }
+        git.run(restored.directory, "--git-dir=${restored.gitDirectory}", "--work-tree=${restored.directory}", "apply", patch.toString())
+        assertEquals("하다 만 내용\n", restored.directory.resolve("file.txt").readText())
+        assertEquals("class NewTest\n", restored.directory.resolve("NewTest.kt").readText())
+    }
+
+    @Test
+    @DisplayName("링크, 바이너리, 인증 정보, 용량 초과가 하나라도 섞이면 전부 보관하지 않는다")
+    fun rejectsUnsafeUnfinishedChanges() {
+        val outside: Path = temp.resolve("outside.txt").also { it.writeText("밖의 내용") }
+        val cases: List<(Path) -> Unit> = listOf(
+            { Files.createSymbolicLink(it.resolve("link.txt"), outside) },
+            { Files.write(it.resolve("image.bin"), byteArrayOf(1, 0, 2)) },
+            { it.resolve(".env").writeText("A=1\n") },
+            { it.resolve("config.txt").writeText("agent-secret\n") },
+            { it.resolve("big.txt").writeText("a\n".repeat(1000)) },
+        )
+
+        cases.forEachIndexed { index, change ->
+            val task: Task = task("tsk_$index", issue = index + 1)
+            val workspace: Workspace = manager.prepare(task)
+            workspace.directory.resolve("file.txt").writeText("함께 바꾼 내용\n")
+            change(workspace.directory)
+
+            val collected: CollectedChanges = manager.collectUnfinished(task, 1000)
+
+            assertTrue(collected is CollectedChanges.Rejected, "$index")
+        }
+        assertEquals(CollectedChanges.None, manager.prepare(task("tsk_none", issue = 9)).let { manager.collectUnfinished(task("tsk_none", issue = 9), 1000) })
     }
 
     private fun task(id: String, repo: String = "octo/sample", base: String = "develop", issue: Int = 1, kind: TaskKind = TaskKind.CHANGE): Task = Task(

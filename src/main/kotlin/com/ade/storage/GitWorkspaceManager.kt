@@ -2,6 +2,7 @@ package com.ade.storage
 
 import com.ade.ConditionalOnWorker
 import com.ade.domain.ChangeRejectedException
+import com.ade.domain.CollectedChanges
 import com.ade.domain.CommitAuthor
 import com.ade.domain.CommitAuthors
 import com.ade.domain.FixCause
@@ -333,6 +334,46 @@ class GitWorkspaceManager(
         return commit
     }
 
+    override fun collectUnfinished(task: Task, maxBytes: Int): CollectedChanges {
+        if (findMerge(task) != null) return CollectedChanges.Rejected("기준 브랜치와 합치던 작업 공간은 보관하지 않습니다.")
+        val changes: List<Change> = changes(task)
+        if (changes.isEmpty()) return CollectedChanges.None
+        if (changes.any { it.path.endsWith("/") }) return CollectedChanges.Rejected("작업 공간 안에 다른 git 저장소가 있습니다.")
+        if (changes.any { CREDENTIAL_FILE.matches(it.path.substringAfterLast('/')) }) return CollectedChanges.Rejected("인증 정보로 의심되는 파일이 바뀌었습니다.")
+        val (deleted: List<Change>, written: List<Change>) = changes.partition { it.deleted }
+        val worktree: Path = worktreePath(task)
+        val root: Path = worktree.toRealPath()
+        var total = 0L
+        for (change: Change in written) {
+            val file: Path = worktree.resolve(change.path)
+            // 파일이나 중간 폴더가 link면 작업 공간 밖의 것을 읽을 수 있다.
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || file.toRealPath() != root.resolve(change.path)) {
+                return CollectedChanges.Rejected("링크이거나 일반 파일이 아닌 것이 바뀌었습니다.")
+            }
+            total += Files.size(file)
+            if (total > maxBytes) return CollectedChanges.Rejected(tooBigToKeep(maxBytes))
+            if (0.toByte() in Files.readAllBytes(file)) return CollectedChanges.Rejected(BINARY)
+        }
+        gitInWorktree(task, "update-index", "-z", "--force-remove", "--stdin", input = deleted.joinToString("") { "${it.path}\u0000" })
+        gitInWorktree(task, "update-index", "-z", "--add", "--stdin", input = written.joinToString("") { "${it.path}\u0000" })
+        // 지운 파일이 link나 submodule이었는지도 본다.
+        val modes: List<String> = gitInWorktree(task, "diff-index", "--cached", "--raw", "-z", "--no-renames", "HEAD").split('\u0000')
+            .filter { it.startsWith(":") }.flatMap { it.drop(1).split(' ').take(2) }
+        if (modes.any { it !in PLAIN_MODES }) return CollectedChanges.Rejected("링크나 submodule이 바뀌었습니다.")
+        val diff: CommandOutput = git.runBounded(
+            worktree, *inWorktree(task), "diff-index", "--cached", "--patch", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", "HEAD", maxBytes = maxBytes,
+        )
+        if (diff.cut) return CollectedChanges.Rejected(tooBigToKeep(maxBytes))
+        // UTF-8이 아닌 byte는 바꿔 읽으므로(CommandLine) 그대로 되돌릴 수 없다.
+        if ('\uFFFD' in diff.text || '\u0000' in diff.text || diff.text.lineSequence().any { it.startsWith("Binary files ") }) return CollectedChanges.Rejected(BINARY)
+        if (diff.text.isEmpty()) return CollectedChanges.None
+        if (credentials.isIn(diff.text)) return CollectedChanges.Rejected("바뀐 파일에 에이전트의 토큰이 들어 있습니다.")
+        return CollectedChanges.Patch(startCommit(task), diff.text)
+    }
+
+    private fun tooBigToKeep(maxBytes: Int): String = "변경분이 시도 하나의 보관 용량(${maxBytes shr 20}MiB)을 넘습니다."
+
     // 고치기는 commit마다 한 번이라, 그 commit 바로 뒤에 서버가 만든 것은 이 고치기의 것뿐이다.
     override fun findPushed(task: Task, fix: TaskFix): String? = clones.locking(task.repository) {
         val head: String = try {
@@ -437,6 +478,13 @@ class GitWorkspaceManager(
         // GitHub는 100MB가 넘는 파일을 받지 않는다. diff를 memory에 올려 살피므로 바뀐 내용 전체도 그만큼으로 막는다.
         private const val MAX_CHANGE_BYTES = 100 * 1024 * 1024
         private const val TOO_BIG = "바뀐 내용이 너무 큽니다(${MAX_CHANGE_BYTES shr 20}MB 넘음). 빌드 결과나 dump가 들었는지 확인해 주세요."
+
+        private const val BINARY = "바이너리이거나 UTF-8이 아닌 파일이 바뀌었습니다."
+        private val PLAIN_MODES: Set<String> = setOf("000000", "100644", "100755")
+        private val CREDENTIAL_FILE = Regex(
+            """\.env(\.(?!example$|sample$|template$).*)?|.*\.(pem|key|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519)|\.npmrc|\.netrc|\.pypirc|credentials(\.(json|ya?ml|properties|ini|txt))?|.*secrets?\.(json|ya?ml|properties)|ade-local\.yml""",
+            RegexOption.IGNORE_CASE,
+        )
 
         // 실패한 검증이 남긴 것을 치우는 횟수. 보통 한 번이면 된다.
         private const val MAX_DISCARDS = 20

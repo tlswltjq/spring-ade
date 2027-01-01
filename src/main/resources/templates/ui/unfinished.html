@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('미완성 변경분', false, ~{::main})}">
+<body>
+<main>
+  <p class="crumb"><a th:href="@{/ui/tasks/{id}(id=${taskId})}">작업</a></p>
+  <h1>미완성 변경분</h1>
+  <p>구현 시간이 초과된 시도의 결과입니다. 테스트 결과는 미확인이므로 적용한 뒤 다시 실행해야 합니다. 내려받기와 삭제는 저장소의 관리자만 할 수 있고 기록이 남습니다.</p>
+  <p class="alert" role="alert" th:if="${error != null}" th:text="${error}">이유</p>
+  <p class="empty" th:if="${rows.isEmpty()}">보관 기록이 없습니다.</p>
+  <ul class="cards" th:unless="${rows.isEmpty()}">
+    <li th:each="row : ${rows}">
+      <h3 th:text="${row.attemptId}">att_1</h3>
+      <p th:text="${row.state}">보관 중</p>
+      <th:block th:if="${row.stored}">
+        <p>아래 커밋을 checkout한 새 작업 공간에서 <code>git apply --check unfinished.patch</code>로 확인한 뒤 적용해 주세요. 기준 브랜치가 이 커밋에서 앞서갔으면 자동으로 적용하지 말고 직접 비교해 주세요.</p>
+        <p><code th:text="${row.baseCommit}">0000</code></p>
+        <form method="post" th:action="@{/ui/tasks/{id}/unfinished/{attempt}/download(id=${taskId},attempt=${row.attemptId})}" data-permanent>
+          <button class="primary">patch 내려받기</button>
+        </form>
+        <form method="post" th:action="@{/ui/tasks/{id}/unfinished/{attempt}/delete(id=${taskId},attempt=${row.attemptId})}">
+          <button>삭제</button> <span class="muted">되돌릴 수 없습니다.</span>
+        </form>
+      </th:block>
+    </li>
+  </ul>
+</main>
+</body>
+</html>
