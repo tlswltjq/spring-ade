@@ -25,6 +25,8 @@ sed -e 's#- name:  .*#- name: owner/name#' \
 ade start
 health "처음 켠 뒤"
 ade status
+[[ $(stat -c '%a %U' /run/ade-audit) == "700 ade" ]] || fail "진단용 실행 디렉터리의 권한이 다릅니다."
+[[ ! -e /run/ade-audit/database ]] || fail "로컬 모드에서 앱 프로젝트용 DB 정보가 생성됐습니다."
 [[ $(stat -c '%a %U' /usr/local/lib/ade-security-audit.py) == "700 root" ]] || fail "진단 명령 권한 오류"
 [[ $(ade security audit invalid 2>&1 || true) == *"사용법은 sudo ade security audit"* ]] || fail "진단 명령 설치 오류"
 

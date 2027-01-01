@@ -53,16 +53,44 @@ def github(repo, token):
     return fetch
 
 
-def settings(repo):
-    # 입력은 main에서 owner/name으로 제한하고 SQL에는 16진수만 삽입합니다.
+def running_database():
+    # systemd가 서비스 시작마다 새로 부여한 ID와 일치하는 기록만 사용합니다.
+    try:
+        invocation = subprocess.run(
+            ["systemctl", "show", "ade.service", "--property=InvocationID", "--value"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True, text=True,
+        ).stdout.strip()
+        if not re.fullmatch("[0-9a-f]{32}", invocation):
+            return None
+        fd = os.open("/run/ade-audit/database", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="ascii") as marker:
+            recorded, uuid = marker.read(100).split()
+        if recorded == invocation and re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid):
+            return invocation, uuid
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def verified_settings(repo):
+    identity = running_database()
+    if not identity:
+        return None
+    result = settings(repo, identity[1])
+    return result if running_database() == identity else None
+
+
+def settings(repo, uuid):
+    # DB 대조와 설정 조회를 한 문장으로 처리합니다. SQL에는 16진수만 삽입합니다.
     sql = """
         select g.id, p.state, coalesce(f.mode,'OFF'), coalesce(a.mode,'OFF'),
                coalesce(a.goal_only,0), coalesce(a.scope,'DOCUMENTS'), a.halted_reason is not null
         from ade.github_repository g join ade.project p on p.repository_id=g.id
         left join ade.project_issue_flow f on f.project_id=p.id
         left join ade.project_auto_merge a on a.project_id=p.id
-        where hex(lower(g.full_name))='%s' and g.has_access=1 limit 2
-    """ % repo.lower().encode("ascii").hex().upper()
+        where hex(lower(g.full_name))='%s' and g.has_access=1
+          and hex(@@server_uuid)='%s' limit 2
+    """ % (repo.lower().encode("ascii").hex().upper(), uuid.encode("ascii").hex().upper())
     try:
         result = subprocess.run(
             ["runuser", "-u", "ade", "--", "env", "HOME=/home/ade", "docker", "compose",
@@ -152,7 +180,7 @@ def workflow(fetch):
                                    flag(policy["can_approve_pull_request_reviews"]))
 
 
-def report(fetch, project):
+def report(fetch, read_project):
     def row(source, title, read, advice):
         try:
             value = read()
@@ -195,24 +223,30 @@ def report(fetch, project):
     gh("포크 실행 승인", lambda: field(fetch("/actions/permissions/fork-pr-contributor-approval")["approval_policy"]),
        "외부 코드 실행 범위를 결정합니다. 승인 대상과 워크플로를 함께 확인하세요.")
 
+    project = read_project()
+
     def policy():
         if not project or len(project.split()) != 7:
-            raise Unknown("등록 프로젝트 또는 DB 조회 확인 필요")
+            raise Unknown("실행 서버와 Compose DB의 일치 여부 또는 프로젝트 확인 필요")
         repo_id, state, flow, mode, goal, scope, halted = project.split()
         if str(meta.get("id")) != repo_id:
             raise Unknown("GitHub 저장소 ID 대조 불가")
-        if state != "READY":
+        if state not in ("READY", "PAUSED"):
             raise Unknown("프로젝트 상태 " + field(state))
         if flow not in ("OFF", "TRIAGE", "AUTO") or mode not in ("OFF", "REVIEW", "MERGE"):
             raise Unknown("지원하지 않는 설정")
         if halted not in ("0", "1") or goal not in ("0", "1") or scope not in ("DOCUMENTS", "SMALL_CHANGES"):
             raise Unknown("병합 범위 미확인")
-        return flow, mode, goal, scope, halted
+        return state, flow, mode, goal, scope, halted
 
     def ade(title, read, advice):
-        row("ADE Compose DB", title, lambda: read(*policy()), advice)
+        def saved_value():
+            state, *args = policy()
+            prefix = "PAUSED · 일시 중지 · 저장된 설정 " if state == "PAUSED" else ""
+            return prefix + read(*args)
 
-    print("설치 폴더의 Compose DB 기준입니다. 실행 서버가 다른 DB를 사용하면 아래 설정은 유효하지 않습니다.")
+        row("ADE Compose DB", title, saved_value, advice)
+
     ade("이슈 분류", lambda f, m, g, s, h: f + " · " + flag(f != "OFF"),
         "외부 이슈도 분류 자원을 씁니다. 분류 상한을 확인하세요.")
     ade("구현 요청", lambda f, m, g, s, h: {"OFF": "라벨 요청 꺼짐", "TRIAGE": "쓰기 권한자의 ade 라벨",
@@ -255,7 +289,7 @@ def main(args):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", token):
             raise SystemExit("토큰 형식을 확인하세요.")
     print("보안 진단 · " + repo)
-    report(github(repo, token), settings(repo))
+    report(github(repo, token), lambda: verified_settings(repo))
 
 
 if __name__ == "__main__":

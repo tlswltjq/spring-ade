@@ -1,4 +1,6 @@
 import io
+import os
+import tempfile
 import sqlite3
 import unittest
 from contextlib import redirect_stdout
@@ -29,7 +31,7 @@ class AuditTest(unittest.TestCase):
 
         output = io.StringIO()
         with redirect_stdout(output):
-            audit.report(fetch, project)
+            audit.report(fetch, lambda: project)
         text = output.getvalue()
         self.assertNotIn("PRIVATE", text)
         return text
@@ -99,6 +101,7 @@ class AuditTest(unittest.TestCase):
     def test_secret_input_not_in_arguments_or_report(self):
         with patch("os.geteuid", return_value=0), patch("getpass.getpass", return_value="PRIVATE"), \
                 patch("security_audit.github", return_value=self.data.__getitem__), \
+                patch("security_audit.running_database", return_value=("service", "uuid")), \
                 patch("subprocess.run") as run, redirect_stdout(io.StringIO()) as output:
             run.return_value.stdout = "42 READY OFF OFF 0 DOCUMENTS 0"
             audit.main(["owner/repo", "--token"])
@@ -113,7 +116,7 @@ class AuditTest(unittest.TestCase):
         self.assertIn("Actions 기본 토큰 — 미확인", self.report())
 
     def test_non_ready_and_ambiguous_projects(self):
-        for row in ("42 PAUSED AUTO MERGE 0 DOCUMENTS 0", "42 READY OFF OFF 0 DOCUMENTS 0\n41 READY AUTO MERGE 0 DOCUMENTS 0"):
+        for row in ("42 BLOCKED AUTO MERGE 0 DOCUMENTS 0", "42 READY OFF OFF 0 DOCUMENTS 0\n41 READY AUTO MERGE 0 DOCUMENTS 0"):
             self.assertIn("구현 요청 — 미확인", self.report(row))
 
     def test_protected_without_detail_is_not_unprotected(self):
@@ -161,12 +164,47 @@ class AuditTest(unittest.TestCase):
                 insert into ade.project_auto_merge values(7, 'REVIEW', 0, 'DOCUMENTS', 'PRIVATE');
             """)
             def query(args, **kwargs):
-                row = db.execute(args[-1]).fetchone()
+                # SQLite에는 MySQL 시스템 변수가 없어 해당 값만 대체합니다.
+                row = db.execute(args[-1].replace("@@server_uuid", "'uuid'")).fetchone()
+                if row is None:
+                    return audit.subprocess.CompletedProcess(args, 0, stdout="")
                 return audit.subprocess.CompletedProcess(args, 0, stdout="\t".join(map(str, row)))
 
             run.side_effect = query
-            text = self.report(audit.settings("owner/repo"))
+            self.assertIn("이슈 분류 — 미확인", self.report(audit.settings("owner/repo", "other")))
+            text = self.report(audit.settings("owner/repo", "uuid"))
             self.assertIn("외부 PR 리뷰 — REVIEW · 켜짐", text)
             self.assertIn("자동 병합 — 중단됨", text)
             db.execute("update ade.project_auto_merge set halted_reason=null")
-            self.assertIn("자동 병합 — 꺼짐", self.report(audit.settings("owner/repo")))
+            self.assertIn("자동 병합 — 꺼짐", self.report(audit.settings("owner/repo", "uuid")))
+
+    def test_paused_shows_saved_policy_and_state(self):
+        text = self.report("42 PAUSED TRIAGE REVIEW 0 DOCUMENTS 0")
+        self.assertEqual(4, text.count("PAUSED · 일시 중지 · 저장된 설정"))
+        self.assertIn("TRIAGE", text)
+        self.assertIn("REVIEW · 켜짐", text)
+        self.assertNotIn("미확인", text)
+
+    def test_external_db_and_restart_hide_ade_settings(self):
+        for ids in ((None,), (("one", "uuid"), ("two", "uuid"))):
+            with patch("security_audit.running_database", side_effect=ids), \
+                    patch("security_audit.settings", return_value="42 READY TRIAGE REVIEW 0 DOCUMENTS 0"):
+                text = self.report(audit.verified_settings("owner/repo"))
+                self.assertNotIn("TRIAGE", text)
+                self.assertIn("이슈 분류 — 미확인", text)
+                self.assertIn("admin 1명", text)
+
+    def test_only_current_invocation_and_valid_uuid_are_accepted(self):
+        invocation = "a" * 32
+        uuid = "b19b2baa-d0ee-4355-a6ac-61cbd1d494d1"
+        with tempfile.TemporaryFile() as marker, patch("subprocess.run") as run, patch("os.open") as opened:
+            run.return_value.stdout = invocation
+            opened.side_effect = lambda *args: os.dup(marker.fileno())
+            for text, result in ((invocation + " " + uuid, (invocation, uuid)),
+                                 ("b" * 32 + " " + uuid, None),
+                                 (invocation + " invalid", None)):
+                marker.seek(0)
+                marker.truncate()
+                marker.write(text.encode())
+                marker.seek(0)
+                self.assertEqual(result, audit.running_database())
