@@ -85,7 +85,22 @@ class ReviewFixStarter(
     // 질문은 댓글을 읽은 뒤에 읽는다(InquiryRemark).
     private fun withoutAnswers(task: Task, number: Int, remarks: List<Remark>): List<Remark> {
         val inquiries: List<Inquiry> = inquiryRepository.findAll(task.repository, number)
-        return remarks.filterNot { it.author.trusted && !it.isFromServer && InquiryRemark.of(it, inquiries) != null }
+        return remarks.filterNot { it.author.trusted && !it.isFromServer && (InquiryRemark.of(it, inquiries) != null || isAnswerByLabel(it, remarks, inquiries)) }
+    }
+
+    // 질문에 Request changes로 답하고 needs-human 라벨을 뗐는지(LabelAnswerer). 답한 사람이 질문의 댓글이 달린 뒤에 쓴 리뷰는 모두 답으로 읽었고, 답에 넣지 않은 것은 새로 쓰라고 알렸다.
+    // 줄에 단 댓글은 답에 넣지 않으므로 그런 리뷰는 시킨 것으로 둔다. "/ade Q12 2"로 답했으면 그 댓글만 답이라, 함께 남긴 리뷰는 시킨 것이다.
+    private fun isAnswerByLabel(remark: Remark, remarks: List<Remark>, inquiries: List<Inquiry>): Boolean {
+        if (remark.verdict != ReviewState.CHANGES_REQUESTED || remarks.any { it.line != null && it.author.login == remark.author.login && it.writtenAt == remark.writtenAt }) return false
+        val text: String = AnswerText.clean(remark.text)
+        return inquiries.filter { it.isAnsweredByLabel && remark.writtenAt.isAfter(replyRepository.findQuestion(it)?.sentAt ?: it.askedAt) }.any { inquiry ->
+            val answer: InquiryAnswer = inquiry.answer ?: return@any false
+            val url: String = answer.url ?: return@any false
+            val written: Remark = remarks.find { it.key == Remark.keyOf(url) } ?: return@any false
+            if (written.key == remark.key) return@any true
+            if (written.isRequest || remark.isRequest) return@any false
+            (text.isNotEmpty() && text in answer.text) || (remark.author.login.equals(answer.by, ignoreCase = true) && remark.writtenAt.isBefore(answer.answeredAt.minus(ANSWER_READING)))
+        }
     }
 
     // 저장소에 권한이 있어도 시킬 수 없는 사람(RequestPolicy)이 시켰거나, 프로젝트를 멈춘 사이에 시킨 것은 뺀다. 하지 않고 agent에 넘기지도 않는다.
@@ -193,6 +208,9 @@ class ReviewFixStarter(
         private val OVERLAP: Duration = Duration.ofMinutes(1)
         private val READ_ANYWAY: Duration = Duration.ofMinutes(10)
         private const val MAX_DIFF_LINES = 20
+
+        // 답을 읽고 저장하는 사이에 제출한 리뷰는 답에 들어가지 않았다. 두 번 고치는 것이 빠뜨리는 것보다 낫다.
+        private val ANSWER_READING: Duration = Duration.ofSeconds(10)
 
         // 나중에 물릴 수 있는 리뷰와, 물린 것. 여기에 쓴 "/ade"는 그 리뷰가 유효할 때만 시킨 것이다.
         private val REVOCABLE: Set<ReviewState?> = setOf(ReviewState.CHANGES_REQUESTED, ReviewState.DISMISSED)

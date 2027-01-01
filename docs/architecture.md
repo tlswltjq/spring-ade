@@ -354,6 +354,7 @@ flowchart LR
 - 이슈를 닫으면서 라벨을 뗀 것은 답으로 보지 않는다. 그래서 답을 읽기 전에 열려 있는지부터 확인한다. 닫혀 있으면 `closed_at`에 적고 5분마다만 확인한다.
 - 답을 읽기 전에 `ade` 라벨이나 `/ade 목표`를 처리하면 질문을 거둬 답을 잃는다. 그래서 `AssignmentStarter`와 `GoalIssueStarter`는 라벨이 떼어졌는데 질문이 열려 있으면(`UnreadAnswers`) 다음 차례로 미룬다.
 - `HELD`인 PR과 외부 PR의 승인 요청에서 라벨을 뗀 것은 병합하라는 뜻으로 보지 않는다. 같은 commit에는 다시 붙이지 않는다.
+- PR의 질문에 Request changes로 답하고 라벨을 떼면 그 리뷰는 답이다. 작업이 끝난 뒤 `ReviewFixStarter`가 같은 내용을 다시 고치지 않게 뺀다(`isAnswerByLabel`). 답한 사람이 질문한 뒤에 쓴 리뷰만 뺀다. 줄에 단 댓글이 있거나, 화면이나 `/ade`로 답했거나, 답을 읽는 사이에 제출한 리뷰는 답에 들어가지 않았으므로 시킨 것으로 둔다. 병합을 막는 것은 그대로다(`AutoMergeJudge.findRemark`).
 - 라벨을 떼는 다른 자동화와 끝없이 주고받지 않게, 같은 질문에는 3번까지만 다시 붙인다(`reattached`).
 
 ### 서버가 멈추면
