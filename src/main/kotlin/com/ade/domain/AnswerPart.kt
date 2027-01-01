@@ -29,6 +29,20 @@ class AnswerPart private constructor(
             return !BARE_NUMBER.matches(InquiryRemark.withoutAnySignature(text)) && open.none { it.id.value == InquiryRemark.splitLabel(text)?.first }
         }
 
+        // 이 글이 answered(이 글로 답한 질문)의 답에 모두 들어갔는지. asked는 그 이슈나 PR에서 물은 질문 모두다. 줄 앞의 번호는 split과 같게 찾는다.
+        // 번호를 적은 질문 가운데 이 글로 답하지 않은 것이 있으면 그 줄은 넣지 않았다. 이미 끝났거나, 화면에서 먼저 답했거나, 받지 않아 다시 답한 질문이다.
+        // 번호를 적은 줄보다 앞에 번호 없이 고른 글도 넣지 않았을 수 있다. 질문이 여럿이면 어느 질문의 것인지 알 수 없다(WrittenAnswer).
+        fun isWhollyRead(remark: Remark, asked: List<Inquiry>, answered: List<Inquiry>): Boolean {
+            val ids: Set<Long> = asked.map { it.id.value }.toSet()
+            val late: Set<Long> = asked.filter { it.closedAt?.isBefore(remark.writtenAt) == true }.map { it.id.value }.toSet()
+            val lines: List<String> = InquiryRemark.bodyOf(remark).lines().map { unwrapLabel(it, ids) }
+            val starts: List<Int> = startsOf(lines, ids, late)
+            if (starts.isEmpty()) return true
+            if (!answered.map { it.id.value }.containsAll(starts.mapNotNull { labelOf(lines[it]) })) return false
+            val before: String = lines.take(starts.first()).joinToString("\n").trim()
+            return withoutQuotes(before).isEmpty() || answered.none { AnswerStatement(AnswerPart(null, before, remark), it).isDecision }
+        }
+
         fun withoutQuotes(text: String): String = text.lines().filterNot { isQuote(it) }.joinToString("\n").trim()
 
         fun isQuote(line: String): Boolean = line.trimStart().startsWith(">")
@@ -41,8 +55,7 @@ class AnswerPart private constructor(
             val late: Set<Long> = former.map { it.id.value }.toSet() - ended
             val asked: Set<Long> = open.map { it.id.value }.toSet() + ended + late
             val lines: List<String> = text.lines().map { unwrapLabel(it, asked) }
-            // "Q11과 같은 방식으로 해 주세요"는 이미 끝난 질문에 답한 것이 아니라 그 질문을 말하는 글이다.
-            val starts: List<Int> = lines.indices.filter { index -> labelOf(lines[index]).let { it in asked && !(it in late && REFERRING.containsMatchIn(lines[index])) } }
+            val starts: List<Int> = startsOf(lines, asked, late)
             if (starts.isEmpty()) return listOf(readWhole(remark, text, late))
             val before: String = lines.take(starts.first()).joinToString("\n").trim()
             val quotes: String = if (withoutQuotes(before).isEmpty()) before else ""
@@ -59,6 +72,10 @@ class AnswerPart private constructor(
             val lead: AnswerPart? = if (quotes.isEmpty() && before.isNotEmpty() && isForOpen) AnswerPart(null, before, remark) else null
             return listOfNotNull(lead) + parts.filter { it.label !in ended }
         }
+
+        // 질문의 번호로 시작해 그 질문에 답한 줄. "Q11과 같은 방식으로 해 주세요"는 이미 끝난 질문에 답한 것이 아니라 그 질문을 말하는 글이다.
+        private fun startsOf(lines: List<String>, asked: Set<Long>, late: Set<Long>): List<Int> =
+            lines.indices.filter { index -> labelOf(lines[index]).let { it in asked && !(it in late && REFERRING.containsMatchIn(lines[index])) } }
 
         // 목록이나 굵은 글씨로 적은 번호를 "Q13 …"으로 만든다. 인용한 줄은 그대로 둔다.
         private fun unwrapLabel(line: String, asked: Set<Long>): String {
