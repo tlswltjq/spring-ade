@@ -169,15 +169,7 @@ class FixAfterReviewAnswerTest(
     @Test
     @DisplayName("이미 끝난 질문의 번호를 적은 Request changes는 답에 반영하지 않았다고 알렸다. 그 리뷰의 수정 요청은 이어서 고친다")
     fun fixesReviewOmittedAsLate() {
-        val first: Inquiry = askOnTrackedPullRequest(askedAgo = 600)
-        answerInquiry.execute(first.id, InquiryChoice.Option(1), viewer)
-        keep()
-        // 첫 질문은 1800초 전에 묻고 1500초 전에 화면에서 답했다. 둘째 질문은 600초 전에 물었다.
-        jdbcClient.sql("update reply set created_at = created_at - interval 1200 second, sent_at = sent_at - interval 1200 second").update()
-        jdbcClient.sql("update inquiry set asked_at = asked_at - interval 1200 second, closed_at = closed_at - interval 1500 second").update()
-        jdbcClient.sql("update task set status = 'ASKED' where id = ?").param(first.subject.id).update()
-        val second: Inquiry = ask(first.subject, 30, recommended = 1)
-        jdbcClient.sql("update reply r join inquiry q on q.asked_at = r.created_at set r.created_at = r.created_at - interval 600 second, r.sent_at = r.sent_at - interval 600 second, q.asked_at = q.asked_at - interval 600 second where q.id = ?").param(second.id.value).update()
+        val (first: Inquiry, second: Inquiry) = askAfterAnsweredOnScreen()
         review("${first.id.label} 대신 버튼 색을 파란색으로 바꿔 주세요.", id = 9, at = Instant.now().minusSeconds(300))
         sayOnPullRequest("2", at = Instant.now().minusSeconds(100))
         unlabelByOwner()
@@ -266,6 +258,69 @@ class FixAfterReviewAnswerTest(
         assertEquals("true [REVIEW]", fix(question))
     }
 
+    // ---- E. 리뷰의 일부만 답에 넣은 경우
+
+    @Test
+    @DisplayName("이미 끝난 질문의 번호로 적은 수정 요청과 열린 질문의 답을 한 Request changes에 함께 적었으면, 답에 넣지 않은 부분이 있으므로 이어서 고친다")
+    fun fixesReviewPartlyOmittedAsLate() {
+        val (first: Inquiry, second: Inquiry) = askAfterAnsweredOnScreen()
+        review("${first.id.label} 버튼 색을 파란색으로 바꿔 주세요.\n${second.id.label} 2", id = 9, at = Instant.now().minusSeconds(300))
+        unlabelByOwner()
+        keep()
+        assertEquals("2 저것", describe(find(second)), lastComment())
+        assertTrue("반영하지 않았습니다" in lastComment(), lastComment())
+        assertEquals("true [REVIEW]", fix(second), "끝난 질문의 번호로 적은 요청은 답에 없다")
+    }
+
+    @Test
+    @DisplayName("질문 둘에 한 Request changes로 답했는데 라벨을 떼기 전에 하나를 화면에서 답했으면, 그 질문에 적은 글은 답에 없으므로 이어서 고친다")
+    fun fixesReviewWhenOneOfTwoAnsweredOnScreen() {
+        val (first: Inquiry, second: Inquiry) = askTwo()
+        review("${first.id.label} 2\n버튼 색을 파란색으로 바꿔 주세요.\n${second.id.label} 1", id = 9, at = Instant.now().minusSeconds(300))
+        answerInquiry.execute(first.id, InquiryChoice.Option(1), viewer)
+        unlabelByOwner()
+        keep()
+        assertEquals("1 이것 / 1 이것", "${describe(find(first))} / ${describe(find(second))}", lastComment())
+        assertEquals("true [REVIEW]", fix(second), "화면에서 먼저 답한 질문에 적은 글은 어느 답에도 없다")
+    }
+
+    @Test
+    @DisplayName("질문 둘에 한 Request changes로 답했는데 하나만 받고 나머지는 댓글로 다시 답했으면, 받지 않은 부분은 답에 없으므로 이어서 고친다")
+    fun fixesReviewPartlyRefused() {
+        val (first: Inquiry, second: Inquiry) = askTwo()
+        review("${first.id.label} 2\n${second.id.label} 3\n버튼 색을 파란색으로 바꿔 주세요.", id = 9, at = Instant.now().minusSeconds(600))
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR, at = Instant.now().minusSeconds(500))
+        keep()
+        assertTrue(!find(first).isOpen && find(second).isOpen && "1번부터 2번까지" in lastComment(), "${describe(find(first))} / ${describe(find(second))} / ${lastComment()}")
+        sayOnPullRequest("1", at = Instant.now().minusSeconds(100))
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR, at = Instant.now().minusSeconds(50))
+        keep()
+        assertEquals("2 저것 / 1 이것", "${describe(find(first))} / ${describe(find(second))}", lastComment())
+        assertEquals("true [REVIEW]", fix(first), "받지 않은 질문에 적은 글은 어느 답에도 없다")
+    }
+
+    @Test
+    @DisplayName("질문 둘에 한 Request changes로 모두 답했으면 리뷰 전체가 답이므로 다시 고치지 않는다")
+    fun doesNotFixReviewAnsweringTwoQuestions() {
+        val (first: Inquiry, second: Inquiry) = askTwo()
+        review("${first.id.label} 2\n${second.id.label} 1\n테스트도 추가해 주세요.", id = 9, at = Instant.now().minusSeconds(300))
+        unlabelByOwner()
+        keep()
+        assertEquals("2 저것 / 1 이것\n덧붙인 말: 테스트도 추가해 주세요.", "${describe(find(first))} / ${describe(find(second))}", lastComment())
+        assertEquals("false []", fix(first), "두 질문의 답이 모두 이 리뷰다")
+    }
+
+    @Test
+    @DisplayName("답하면서 이미 끝난 질문을 가리키기만 했으면(\"Q11과 같은 방식으로\") 그 줄도 답에 들어갔으므로 다시 고치지 않는다")
+    fun doesNotFixReviewReferringToEndedQuestion() {
+        val (first: Inquiry, second: Inquiry) = askAfterAnsweredOnScreen()
+        review("${second.id.label} 2\n${first.id.label}과 같은 방식으로 해 주세요.", id = 9, at = Instant.now().minusSeconds(300))
+        unlabelByOwner()
+        keep()
+        assertEquals("2 저것\n덧붙인 말: ${first.id.label}과 같은 방식으로 해 주세요.", describe(find(second)), lastComment())
+        assertEquals("false []", fix(second), "끝난 질문을 가리킨 줄은 열린 질문의 답에 들어 있다")
+    }
+
     // ---- 도구
 
     @Test
@@ -298,6 +353,28 @@ class FixAfterReviewAnswerTest(
             jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 30, 'OPEN', 0, utc_timestamp(6) - interval 3 hour)").param(taskId.value).update()
             jdbcClient.sql("update task set pr_url = 'https://github.test/pull/30' where id = ?").param(taskId.value).update()
         }
+    }
+
+    // 첫 질문은 1800초 전에 묻고 1500초 전에 화면에서 답했다. 둘째 질문은 600초 전에 물었고 열려 있다.
+    private fun askAfterAnsweredOnScreen(): Pair<Inquiry, Inquiry> {
+        val first: Inquiry = askOnTrackedPullRequest(askedAgo = 600)
+        answerInquiry.execute(first.id, InquiryChoice.Option(1), viewer)
+        keep()
+        jdbcClient.sql("update reply set created_at = created_at - interval 1200 second, sent_at = sent_at - interval 1200 second").update()
+        jdbcClient.sql("update inquiry set asked_at = asked_at - interval 1200 second, closed_at = closed_at - interval 1500 second").update()
+        jdbcClient.sql("update task set status = 'ASKED' where id = ?").param(first.subject.id).update()
+        return first to askAgo(first.subject, 600)
+    }
+
+    // 한 PR에 900초 전에 물은 질문 둘이 열려 있다.
+    private fun askTwo(): Pair<Inquiry, Inquiry> {
+        val first: Inquiry = askOnTrackedPullRequest(askedAgo = 900)
+        return first to askAgo(first.subject, 900)
+    }
+
+    private fun askAgo(subject: InquirySubject, seconds: Long): Inquiry = ask(subject, 30, recommended = 1).also {
+        jdbcClient.sql("update reply r join inquiry q on q.asked_at = r.created_at set r.created_at = r.created_at - interval ? second, r.sent_at = r.sent_at - interval ? second, q.asked_at = q.asked_at - interval ? second where q.id = ?")
+            .params(seconds, seconds, seconds, it.id.value).update()
     }
 
     private fun review(text: String, id: Int, at: Instant = Instant.now(), by: IssueAuthor = IssueAuthor("owner", "OWNER", OPERATOR), isWithLine: Boolean = false) {
