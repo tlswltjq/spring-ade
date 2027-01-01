@@ -90,6 +90,7 @@ class AskAndAssignTest(
         listOf("needs_human_label", "issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "submission_key", "reply", "restored_task", "restoration", "auto_merge", "project_auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent")
             .forEach { jdbcClient.sql("delete from $it").update() }
         classifier.reset()
+        jdbcClient.sql("update resource set triage_limit_until = null").update()
         issueReader.issue = null
     }
 
@@ -360,6 +361,7 @@ class AskAndAssignTest(
         assertEquals(TriageStatus.WAITING, triageOf(1).status)
         // 주간 한도가 풀릴 때까지 이틀이 지났다.
         jdbcClient.sql("update issue_triage set started_at = started_at - interval 2 day, next_attempt_at = null").update()
+        jdbcClient.sql("update resource set triage_limit_until = triage_limit_until - interval 2 day where triage_limit_until is not null").update()
         jdbcClient.sql("update inquiry set asked_at = asked_at - interval 2 day, closed_at = closed_at - interval 2 day").update()
         fillOutsideQuota()
         classifier.reset()

@@ -42,7 +42,11 @@ class ResourceReserver(
     fun reserveAside(agent: RegisteredAgent): AsideReservation {
         val resource: AgentResource = agentResources.findFor(agent.profile)
         resourceRepository.lock(resource.name)
-        val obstacle: UnavailableResource? = resourceReader.read(resource).findObstacle(agent.profile, Instant.now(clock))?.takeUnless { it.reason == UnavailableReason.CONCURRENCY }
+        val now = Instant.now(clock)
+        resourceRepository.findTriageLimit(resource.name, now)?.let { until ->
+            return AsideReservation.Unavailable(UnavailableResource(resource, UnavailableReason.LIMIT, until))
+        }
+        val obstacle: UnavailableResource? = resourceReader.read(resource).findObstacle(agent.profile, now)?.takeUnless { it.reason == UnavailableReason.CONCURRENCY }
         return if (obstacle != null) AsideReservation.Unavailable(obstacle) else AsideReservation.Reserved(AgentAssignment(agent, Reservation(resource, resource.reservationFor(agent.profile), reason = null)))
     }
 }

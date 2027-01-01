@@ -26,6 +26,15 @@ class ResourceRepository(
         }
     }
 
+    fun recordTriageLimit(name: String, until: Instant) {
+        jdbcClient.sql("update resource set triage_limit_until = :until where name = :name and (triage_limit_until is null or triage_limit_until < :until)")
+            .param("name", name).param("until", until.toDateTime()).update()
+    }
+
+    fun findTriageLimit(name: String, now: Instant): Instant? =
+        jdbcClient.sql("select triage_limit_until from resource where name = ? and triage_limit_until > ?")
+            .params(name, now.toDateTime()).query { row, _ -> checkNotNull(row.instant("triage_limit_until")) }.optional().orElse(null)
+
     // 끝난 시도는 계속 쌓이므로 실행 중인 것과 쓴 금액이 있는 것만 읽는다. 구독으로 실행한 시도에는 쓴 금액이 없다.
     // index를 MySQL이 고르게 두면 ix_task_attempt_resource를 골라 그 자원의 시도를 모두 읽을 때가 있다(끝난 시도 20,000개에서 확인).
     // 이슈 분류는 짧은 글 한 번이라 작업과 함께 실행한다. 동시에 실행하는 수에는 넣지 않고 금액만 센다.

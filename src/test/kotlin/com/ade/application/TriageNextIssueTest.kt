@@ -18,6 +18,7 @@ import com.ade.domain.IssueTriage
 import com.ade.domain.OpenIssue
 import com.ade.domain.Project
 import com.ade.domain.ProjectState
+import com.ade.domain.ResourceReader
 import com.ade.domain.QuotaUsage
 import com.ade.domain.TriageDecision
 import com.ade.domain.TriageLabeler
@@ -61,6 +62,7 @@ class TriageNextIssueTest(
     @param:Autowired private val issueTriageRepository: IssueTriageRepository,
     @param:Autowired private val inquiryRepository: InquiryRepository,
     @param:Autowired private val limits: TriageLimits,
+    @param:Autowired private val resourceReader: ResourceReader,
     @param:Autowired private val agentResources: AgentResources,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
 ) : ProjectAppTest() {
@@ -77,6 +79,7 @@ class TriageNextIssueTest(
     @AfterEach
     fun clean() {
         listOf("inquiry", "issue_triage", "project_issue_flow", "issue_title", "reply", "goal", "restoration", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        jdbcClient.sql("update resource set triage_limit_until = null").update()
         classifier.reset()
         issueReader.issue = null
     }
@@ -327,17 +330,35 @@ class TriageNextIssueTest(
     }
 
     @Test
-    @DisplayName("사용 한도에 도달하면 초기화될 때까지 다른 이슈도 기다린다")
+    @DisplayName("사용 한도에 도달하면 같은 프로젝트의 다른 이슈만 함께 기다린다")
     fun waitsForLimit() {
+        val other = createProject(ProjectState.READY)
+        val waiting = OpenIssue(7, "다른 프로젝트", IssueAuthor("octo", "OWNER"), emptySet(), emptyList(), Instant.now())
+        issueTriageRepository.appendIfAbsent(other.id, other.repository.name, waiting, trusted = true, now = Instant.now())
         open(1)
         open(2)
         collectNewIssues.execute()
         val reset: Instant = Instant.now().plus(Duration.ofHours(3)).let { it.minusNanos(it.nano.toLong()) }
         classifier.behavior = { AgentResult(AgentOutcome.LIMIT_EXCEEDED, failureReason = "한도", quotas = listOf(QuotaUsage("five_hour", null, BigDecimal.ONE, "rejected", reset))) }
 
+        val shared = createProject(ProjectState.READY)
+        chooseIssueFlow.execute(viewer, shared.id, IssueFlowMode.TRIAGE)
+        issueTriageRepository.appendIfAbsent(shared.id, shared.repository.name, waiting, trusted = true, now = Instant.now())
         triageNextIssue.execute()
 
+        // 한도 응답을 저장할 때 다른 프로젝트는 건드리지 않는다. 그 프로젝트가 예약할 때 같은 자원의 한도를 확인한다.
+        assertNull(checkNotNull(issueTriageRepository.findByIssue(shared.id, 7)).nextAttemptAt)
         assertFalse(triageNextIssue.execute())
+        val deferred = checkNotNull(issueTriageRepository.findByIssue(shared.id, 7))
+        assertNotNull(deferred.nextAttemptAt)
+        assertEquals(0, deferred.attempts)
+        assertEquals(1, classifier.jobs.size)
+        // 분류의 한도만으로 일반 작업이나 분석의 자원 선택이 달라지지 않는다.
+        assertNull(resourceReader.read(agentResources.findFor(testAgent())).findObstacle(testAgent(), Instant.now()))
+        val unaffected = checkNotNull(issueTriageRepository.findByIssue(other.id, 7))
+        assertEquals(TriageStatus.WAITING, unaffected.status)
+        assertNull(unaffected.nextAttemptAt)
+        assertNull(unaffected.failureReason)
         assertEquals(listOf(reset, reset), listOf(triageOf(1), triageOf(2)).map { it.nextAttemptAt })
         assertEquals(0, triageOf(1).attempts)
     }
