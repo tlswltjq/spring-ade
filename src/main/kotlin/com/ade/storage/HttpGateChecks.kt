@@ -16,6 +16,21 @@ class HttpGateChecks(private val api: GitHubApi) : GateChecks {
     private fun JsonNode.str(key: String) = path(key).asString("")
     private fun JsonNode.num(key: String) = path(key).asLong(0)
 
+    override fun dismissals(repo: RepositoryRef, number: Int): Map<Long, GateDismissal> = callGitHub {
+        api.open(repo).rest.getAll("/issues/$number/events", object : ParameterizedTypeReference<List<JsonNode>>() {})
+            .filter { it.str("event") == "review_dismissed" }
+            .mapNotNull { event ->
+                val review = event.path("dismissed_review")
+                val id = review.num("review_id").takeIf { it > 0 } ?: return@mapNotNull null
+                val actor = event.path("actor")
+                id to GateDismissal(
+                    actor.num("id").takeIf { it > 0 }, actor.str("login").ifBlank { null },
+                    review.str("state").ifBlank { null }, review.str("dismissal_message").take(1000).ifBlank { null },
+                    event.str("created_at").takeIf { it.isNotBlank() }?.let(java.time.Instant::parse),
+                )
+            }.toMap()
+    }
+
     override fun ci(repo: RepositoryRef, context: GateContext): GateCi? = callGitHub {
         val rest = api.open(repo).rest
         val settings = context.settings

@@ -124,9 +124,13 @@ class GateCoordinator(
     private fun begin(c: MergeCandidate, ctx: GateContext) =
         GateRecord(ctx, Instant.now(clock), c.task.fixNumber, ReviewDecision.waiting("현재 PR의 상태를 확인합니다."))
 
-    private fun evaluate(c: MergeCandidate, settings: ReviewGate, seed: GateRecord): GateRecord = with(c) {
+    private fun evaluate(c: MergeCandidate, settings: ReviewGate, previous: GateRecord): GateRecord = with(c) {
         val ctx = context(c, settings)
-        if (ctx != seed.context) return begin(c, ctx)
+        if (ctx != previous.context) return begin(c, ctx)
+        val talk = comments.read(repository, number)
+        val decisions = talk.reviews.filter { it.author.id == settings.approverId && it.review?.commit == head }
+        val dismissals = if (decisions.any { it.verdict == ReviewState.DISMISSED }) checks.dismissals(repository, number) else emptyMap()
+        val seed = previous.copy(githubReviews = decisions.map { GateReview.from(it, dismissals) })
         fun wait(reason: String) = seed.copy(result = ReviewDecision.waiting(reason), decision = null, owner = null, approval = null)
         fun block(reason: String) = wait(reason).copy(result = ReviewDecision.blocked(reason))
         if (now.state != PullRequestState.OPEN || ctx.base.isBlank() || ctx.branch != settings.branch || task.baseBranch != ctx.branch) return block("기준 브랜치를 확인하세요.")
@@ -170,7 +174,6 @@ class GateCoordinator(
         val finished = checkNotNull(lastReview?.finishedAt)
         if (all.any { it.number > lastReview.number }) return block("리뷰 이후 작업이 변경됐습니다.").copy(afterFix = task.fixNumber)
         if (task.status != TaskStatus.PR_OPENED || task.cancelRequested) return wait("작업 상태를 확인하세요.")
-        val talk = comments.read(repository, number)
         fun hold(reason: String) = current.copy(result = initial.copy(policy = GateStatus.ACTION_REQUIRED, reason = reason, needsApproval = false))
         if (talk.verdicts.any { it.verdict == ReviewState.CHANGES_REQUESTED }) return hold("GitHub의 수정 요청이 남았습니다.")
         if (inquiries.findAll(InquirySubject.OfTask(task.id)).any { it.isOpen }) return hold("답변을 기다리는 질문이 있습니다.")

@@ -88,6 +88,7 @@ class OutsidePullRequestTest(
         var valid = false
         var published: GateEntry? = null
         override fun ci(repo: RepositoryRef, context: GateContext) = GateCi("1/1", true, true)
+        override fun dismissals(repo: RepositoryRef, number: Int) = emptyMap<Long, com.ade.domain.GateDismissal>()
         override fun shared(repo: RepositoryRef, context: GateContext) = false
         override fun protectedByRules(repo: RepositoryRef, context: GateContext) = valid
         override fun publish(repo: RepositoryRef, entry: GateEntry) { published = entry }

@@ -24,6 +24,11 @@ class HttpGateChecksTest {
         server.createContext("/repos/octo/sample/") { request ->
             val path = request.requestURI.path.substringAfter("/sample")
             val body = when {
+                path == "/issues/12/events" -> """[
+                    {"event":"review_dismissed","actor":{"id":17,"login":"owner"},"created_at":"2026-05-01T01:00:00Z",
+                     "dismissed_review":{"review_id":21,"state":"approved","dismissal_message":"새 검토가 필요합니다."}},
+                    {"event":"labeled","actor":{"id":19}}
+                ]"""
                 path == "/check-runs" -> {
                     val run = json.readTree(request.requestBody)
                     runs.add(run.toString().dropLast(1) + ""","app":{"id":42},"id":${runs.size + 1}}""")
@@ -48,6 +53,23 @@ class HttpGateChecksTest {
 
     @AfterEach
     fun stop() = server.stop(0)
+
+    @Test
+    fun recordsDismissalSeparatelyFromApproval() {
+        val dismissed = checks.dismissals(repo, 12)
+        assertEquals(setOf(21L), dismissed.keys)
+        assertEquals(GateDismissal(17, "owner", "approved", "새 검토가 필요합니다.", Instant.parse("2026-05-01T01:00:00Z")), dismissed[21L])
+        val reviewer = IssueAuthor("reviewer", "OWNER", 7)
+        val at = Instant.parse("2026-04-30T01:00:00Z")
+        fun review(state: ReviewState, id: Long) = Remark("url-$id", reviewer, "확인했습니다.", at, review = SubmittedReview(state, "abc", id))
+        val approved = GateReview.from(review(ReviewState.APPROVED, 21), dismissed)
+        assertEquals(7L, approved.actor)
+        assertEquals(at, approved.at)
+        assertEquals("확인했습니다.", approved.reason)
+        assertNull(approved.dismissal)
+        assertEquals(dismissed[21L], GateReview.from(review(ReviewState.DISMISSED, 21), dismissed).dismissal)
+        assertNull(GateReview.from(review(ReviewState.DISMISSED, 22), dismissed).dismissal)
+    }
 
     @Test
     fun onlyCurrentPrAttemptPasses() {
