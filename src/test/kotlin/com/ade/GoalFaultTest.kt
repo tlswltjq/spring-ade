@@ -606,7 +606,7 @@ class GoalFaultTest(
     }
 }
 
-// 서버와 시각 보정이 같은 행을 잠그면 MySQL이 취소한 보정문만 다시 실행한다.
+// 서버와 시각 보정이 같은 행을 잠그면 MySQL이 취소한 보정문만 다시 실행합니다.
 internal fun adjustLag(update: () -> Unit) {
     repeat(2) {
         try {
