@@ -91,12 +91,12 @@ class HttpGateChecks(private val api: GitHubApi) : GateChecks {
     private fun external(entry: GateEntry, name: String) = "ade-${entry.record.context.number}-${entry.id}-$name"
 
     override fun confirmed(repo: RepositoryRef, entry: GateEntry): Boolean = callGitHub {
-        val runs = latest(api.open(repo).rest, entry.record.context)
+        val runs = latest(api.checks(repo), entry.record.context)
         names.all { name -> runs[name]?.let { it.external == external(entry, name) && it.status == "completed" && it.conclusion == "success" } == true }
     }
 
     override fun publish(repo: RepositoryRef, entry: GateEntry) = callGitHub {
-        val rest = api.open(repo).rest
+        val rest = api.checks(repo)
         val ctx = entry.record.context
         val runs = latest(rest, ctx)
         val decision = entry.record.result

@@ -62,9 +62,11 @@ class HttpGitHubApp(
         found
     }
 
-    override fun issue(installationId: Long, repositoryId: Long): InstallationToken = callGitHub {
-        createToken(installationId, mapOf("repository_ids" to listOf(repositoryId), "permissions" to GitHubApp.PERMISSIONS)) { failure ->
-            if (failure is IllegalStateException) RepositoryAccessLostException("GitHub App으로 저장소를 볼 수 없거나, App에 필요한 권한이 없습니다.").apply { initCause(failure) } else failure
+    override fun issue(installationId: Long, repositoryId: Long, checks: Boolean): InstallationToken = callGitHub {
+        val permissions = if (checks) mapOf("checks" to "write") else GitHubApp.PERMISSIONS
+        createToken(installationId, mapOf("repository_ids" to listOf(repositoryId), "permissions" to permissions)) { failure ->
+            if (checks && failure is IllegalStateException) IllegalStateException("GitHub App의 Checks 쓰기 권한과 설치 승인을 확인하세요.", failure)
+            else if (failure is IllegalStateException) RepositoryAccessLostException("GitHub App으로 저장소를 볼 수 없거나, App에 필요한 권한이 없습니다.").apply { initCause(failure) } else failure
         }
     }
 

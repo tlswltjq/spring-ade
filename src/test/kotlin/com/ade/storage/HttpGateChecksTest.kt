@@ -13,7 +13,10 @@ class HttpGateChecksTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val repo = RepositoryRef("octo/sample")
     private val ctx = GateContext(1, 12, "abc", "main", "def", 2, ReviewGate("p", approverId = 7, jobs = setOf("ci")), 42)
-    private val checks = HttpGateChecks(testGitHubApi("http://127.0.0.1:${server.address.port}"))
+    private val credentials = object : GitHubCredentialProvider by FixedCredentialProvider("normal") {
+        override fun checksAccess(repository: RepositoryRef) = GitHubAccess(repository.name, "checks")
+    }
+    private val checks = HttpGateChecks(GitHubApi(GitHubEndpoint("http://127.0.0.1:${server.address.port}", ""), credentials))
     private val json = JsonMapper.builder().build()
     private val runs = mutableListOf<String>()
     private var job = "success"
@@ -23,6 +26,12 @@ class HttpGateChecksTest {
     init {
         server.createContext("/repos/octo/sample/") { request ->
             val path = request.requestURI.path.substringAfter("/sample")
+            val token = if (path.contains("/check-runs")) "checks" else "normal"
+            if (request.requestHeaders.getFirst("Authorization") != "Bearer $token") {
+                request.sendResponseHeaders(403, -1)
+                request.close()
+                return@createContext
+            }
             val body = when {
                 path == "/issues/12/events" -> """[
                     {"event":"review_dismissed","actor":{"id":17,"login":"owner"},"created_at":"2026-05-01T01:00:00Z",
