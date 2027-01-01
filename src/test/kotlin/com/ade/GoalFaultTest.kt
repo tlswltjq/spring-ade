@@ -5,6 +5,7 @@ import com.ade.api.ui.PageForm
 import com.ade.domain.GoalObstacle
 import com.ade.storage.CommandLine
 import com.ade.storage.FakeGitHubApp
+import com.ade.storage.isDeadlock
 import com.sun.net.httpserver.HttpExchange
 import java.io.IOException
 import java.net.CookieManager
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.CleanupMode
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.dao.CannotAcquireLockException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -428,7 +430,9 @@ class GoalFaultTest(
 
     // 만들어졌는지 모르는 이슈는 GitHub의 목록에 나올 때까지 2분을 기다린다. 여기의 장애는 길어야 몇 초라, 15초가 지난 것은 2분이 지난 것으로 한다.
     private fun forgetLag() = listOf("goal", "goal_issue").forEach { table ->
-        real.jdbcClient.sql("update $table set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at between utc_timestamp(6) - interval 2 minute and utc_timestamp(6) - interval 15 second").update()
+        adjustLag {
+            real.jdbcClient.sql("update $table set issue_requested_at = issue_requested_at - interval 3 minute where issue_number is null and issue_requested_at between utc_timestamp(6) - interval 2 minute and utc_timestamp(6) - interval 15 second").update()
+        }
     }
 
     // ---- 확인
@@ -600,4 +604,17 @@ class GoalFaultTest(
             "쓴 답 잃음", "쓴 답 잃음", "쓴 답 잃음", "서버 강제 종료", "서버 강제 종료",
         )
     }
+}
+
+// 서버와 시각 보정이 같은 행을 잠그면 MySQL이 취소한 보정문만 다시 실행합니다.
+internal fun adjustLag(update: () -> Unit) {
+    repeat(2) {
+        try {
+            update()
+            return
+        } catch (e: CannotAcquireLockException) {
+            if (!isDeadlock(e)) throw e
+        }
+    }
+    update()
 }
