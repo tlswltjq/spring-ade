@@ -85,6 +85,20 @@ class TriageNextIssueTest(
     }
 
     @Test
+    @DisplayName("같은 시각에 등록한 이슈 501개를 분류 대기열에 한 번씩 접수합니다")
+    fun collectsBeyondReferenceLimit() {
+        val now = Instant.now()
+        val numbers = (1..501).toList()
+        numbers.forEach { open(it, createdAt = now) }
+
+        repeat(2) { collectNewIssues.execute() }
+
+        val queued = issueTriageRepository.findRecent(project.id, 502)
+        assertEquals(numbers, queued.map { it.issueNumber }.sorted())
+        assertTrue(queued.all { it.status == TriageStatus.WAITING })
+    }
+
+    @Test
     @DisplayName("새 이슈를 분류해 라벨과 이유 댓글을 하나씩 남긴다. 다시 실행해도 늘지 않는다")
     fun triages() {
         open(1, "저장하면 오류가 난다")

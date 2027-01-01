@@ -104,12 +104,19 @@ class FakeIssueTracker : IssueTracker {
 
     override fun findOpen(repository: RepositoryRef): List<OpenIssue> {
         record("findOpen ${repository.name}")
-        return open.values.sortedWith(compareByDescending<OpenIssue> { it.createdAt }.thenByDescending { it.number }).take(IssueTracker.MAX_ISSUES)
+        return newest().take(IssueTracker.MAX_ISSUES)
     }
+
+    override fun findOpenSince(repository: RepositoryRef, since: Instant): List<OpenIssue> {
+        record("findOpen ${repository.name}")
+        return newest().filterIndexed { index, issue -> index < IssueTracker.MAX_ISSUES || !issue.createdAt.isBefore(since) }
+    }
+
+    private fun newest(): List<OpenIssue> = open.values.sortedWith(compareByDescending<OpenIssue> { it.createdAt }.thenByDescending { it.number })
 
     override fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue> {
         record("findOpen ${repository.name} ${label.text}")
-        return open.values.filter { it.has(label) }.sortedWith(compareBy({ it.createdAt }, { it.number })).take(IssueTracker.MAX_ISSUES)
+        return open.values.filter { it.has(label) }.sortedWith(compareBy({ it.createdAt }, { it.number }))
     }
 
     override fun find(repository: RepositoryRef, number: Int): OpenIssue? {

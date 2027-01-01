@@ -37,20 +37,28 @@ class HttpIssueTracker(
     // 저장소에 있다고 확인한 라벨. 라벨을 붙일 때마다 확인하지 않으려고 기억한다.
     private val knownLabels: MutableSet<Pair<String, IssueLabel>> = ConcurrentHashMap.newKeySet()
 
-    override fun findOpen(repository: RepositoryRef): List<OpenIssue> = readOpen(repository, "/issues?state=open&sort=created&direction=desc&")
+    override fun findOpen(repository: RepositoryRef): List<OpenIssue> = readOpen(repository, NEWEST_OPEN) { _, count -> count >= IssueTracker.MAX_ISSUES }
 
-    override fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue> = readOpen(repository, "/issues?state=open&labels={label}&sort=created&direction=asc&", label.text)
+    // 최근에 등록한 것부터 읽으므로, 쪽의 마지막 것이 since보다 앞이면 뒤의 쪽에는 since 이후의 것이 없다.
+    override fun findOpenSince(repository: RepositoryRef, since: Instant): List<OpenIssue> =
+        readOpen(repository, NEWEST_OPEN) { page, count -> count >= IssueTracker.MAX_ISSUES && page.last().createdAt.isBefore(since) }
 
-    private fun readOpen(repository: RepositoryRef, path: String, vararg variables: Any): List<OpenIssue> = call(repository) { rest ->
-        val found: MutableList<IssueJson> = mutableListOf()
+    override fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue> =
+        readOpen(repository, "/issues?state=open&labels={label}&sort=created&direction=asc&", label.text) { _, _ -> false }
+
+    // 마지막 쪽까지 읽는다. 그 전이라도 isEnough면 그만둔다. isEnough에는 방금 읽은 쪽과, PR을 포함해 지금까지 읽은 수를 준다.
+    private fun readOpen(repository: RepositoryRef, path: String, vararg variables: Any, isEnough: (List<IssueJson>, Int) -> Boolean): List<OpenIssue> = call(repository) { rest ->
+        // PR과 중복 이슈는 쪽마다 버린다. 조회 범위는 GitHub가 보낸 전체 건수로 계산한다.
+        val found = linkedMapOf<Int, IssueJson>()
+        var count = 0
         var number = 1
         do {
             val page: List<IssueJson> = rest.getPage(path, number, ISSUES, *variables)
-            found += page
+            for (issue in page) if (issue.pullRequest == null) found.putIfAbsent(issue.number, issue)
+            count += page.size
             number++
-        } while (page.size == PAGE_SIZE && found.size < IssueTracker.MAX_ISSUES)
-        // 읽는 사이에 새 이슈가 등록되면 앞에서 읽은 것이 다음 쪽에 또 나온다.
-        toOpenIssues(repository, found.filter { it.pullRequest == null }.distinctBy { it.number })
+        } while (page.size == PAGE_SIZE && !isEnough(page, count))
+        toOpenIssues(repository, found.values)
     }
 
     override fun find(repository: RepositoryRef, number: Int): OpenIssue? = readIssue(repository, number)?.takeIf { it.pullRequest == null && it.state == "open" }?.let { toOpenIssues(repository, listOf(it)).single() }
@@ -212,7 +220,7 @@ class HttpIssueTracker(
     }
 
     // ADE가 만든 이슈의 작성자는 저장소에 권한이 없는 bot으로 나온다. ADE가 만들었다고 기록해 둔 번호로 구분한다.
-    private fun toOpenIssues(repository: RepositoryRef, issues: List<IssueJson>): List<OpenIssue> {
+    private fun toOpenIssues(repository: RepositoryRef, issues: Collection<IssueJson>): List<OpenIssue> {
         val numbers: List<Int> = issues.map { it.number }
         val created: Set<Int> = repository.projectId?.let { project -> goalRepository.findCreated(project, numbers).keys + filedIssueRepository.findNumbers(project, numbers) }.orEmpty()
         return issues.map {
@@ -361,6 +369,8 @@ class HttpIssueTracker(
     private class BlockerJson(val number: Int, val state: String)
 
     companion object {
+        private const val NEWEST_OPEN = "/issues?state=open&sort=created&direction=desc&"
+
         private const val MAX_CLOSED = 30
 
         // 이벤트가 아주 많은 이슈를 끝없이 읽지 않는다.

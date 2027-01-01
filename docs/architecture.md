@@ -6,6 +6,7 @@
 - [작업 하나가 PR이 되기까지](#작업-하나가-pr이-되기까지)
 - [GitHub App](#github-app)
 - [이슈 분석](#이슈-분석)
+- [열린 이슈 수집](#열린-이슈-수집)
 - [코드의 배치](#코드의-배치)
 - [주요 결정과 이유](#주요-결정과-이유)
 - [고칠 때 지켜야 할 것](#고칠-때-지켜야-할-것)
@@ -515,11 +516,37 @@ flowchart LR
 
 사람이 정할 것이 남은 분석은 `ProjectSql.UNDECIDED` 한 곳에서 가린다. 할 일의 수, 할 일 화면, 첫 화면, 목록이 모두 이것을 쓴다. 질문만 낸 분석이 지금 어떤지(`AnswerState`)도 같은 조건에서 나온다. 제안 없이 질문만 냈는지는 끝낼 때 `analysis.asks_only`에 적는다.
 
+## 열린 이슈 수집
+
+GitHub의 이슈 목록에는 PR도 섞여 있습니다. `HttpIssueTracker`는 한 페이지에 100건씩 읽고, 페이지마다 PR과 앞에서 읽은 이슈 번호를 제외합니다. 읽은 건수에는 PR과 중복 항목도 포함합니다. [#412](https://github.com/tlswltjq/spring-ade/issues/412)에서 목록을 쓰는 목적에 따라 조회를 끝내는 기준을 나눴습니다.
+
+```mermaid
+flowchart TB
+    github["GitHub 열린 이슈와 PR"] --> pages["HttpIssueTracker<br/>100건씩 조회"]
+    pages -->|최근 등록순| collect["분류 대상<br/>기준 시각 이후를 모두 포함"]
+    pages -->|최근 등록순| context["분류 참고 목록<br/>최대 500건 조회"]
+    pages -->|오래된 순| label["ade 라벨이 붙은 항목<br/>마지막 쪽까지 조회"]
+    collect --> collector["IssueCollector<br/>설정 시각과 접수 이력 확인"]
+    collector --> triage[("issue_triage")]
+    triage --> model["IssueTriager<br/>이슈 분류"]
+    context -.-> model
+    label --> assign["IssueAssigner<br/>담당자와 라벨 권한 확인"]
+    assign --> starter["AssignmentStarter<br/>선행 이슈와 중복 작업 확인"]
+    starter --> task[("issue_assignment · task")]
+    label --> missing["AssignmentStopper<br/>진행 중인 이슈가 목록에서 빠짐"]
+    missing --> check["이슈를 개별 조회해 취소 여부 확인"]
+    pages -->|조회 실패| retry["해당 목록을 버리고 다음 주기에 재시도"]
+```
+
+분류 기준 시각은 설정을 켠 시각에서 서버와 GitHub의 시계 차이를 고려해 1분을 뺀 값입니다. 분류 대상은 첫 500건을 포함해 읽되, 그 뒤에도 기준 시각과 같거나 더 최근인 항목이 있으면 계속 읽습니다. 예를 들어 500번째 항목이 기준 시각과 정확히 같으면 6페이지도 확인합니다. 마지막 페이지에 100건이 안 되면 세 경로 모두 거기서 멈춥니다.
+
+각 경로는 목록을 독립적으로 조회합니다. 한 페이지라도 읽지 못하면 그 목록으로는 접수하거나 취소하지 않습니다. 조회 도중 항목이 닫혀 페이지 경계에서 빠진 이슈는 다음 주기에 첫 페이지부터 다시 확인합니다.
+
 ## 새 이슈 분류
 
 이슈 자동 처리를 켠 프로젝트(`project_issue_flow`)에서 새 이슈를 모델로 분류하고, 결과를 라벨과 댓글로 남긴다. 분류 한 건은 `issue_triage`의 행 하나이고, 작업(`task`)과는 별개다.
 
-1. `IssueCollector`가 열린 이슈의 목록을 읽어 켠 뒤에 등록된 것을 `WAITING`으로 저장한다. Goal이 만든 이슈는 넣지 않는다. 화면이나 작업에서 등록한 이슈(`filed_issue`)는 넣는다. ADE가 GitHub에 만들고 있어 아직 번호를 모르는 이슈가 있으면, 그 번호를 알 때까지 ADE의 이름으로 등록됐지만 번호를 모르는 것은 넣지 않는다.
+1. `IssueCollector`가 열린 이슈 중 자동 처리를 켠 뒤에 등록된 이슈를 `WAITING`으로 저장합니다. [분류 대상 목록](#열린-이슈-수집)은 `IssueTracker.findOpenSince`로 읽습니다. Goal이 만든 이슈는 넣지 않습니다. 화면이나 작업에서 등록한 이슈(`filed_issue`)는 넣습니다. ADE가 GitHub에 만들고 있어 아직 번호를 모르는 이슈가 있으면, 그 번호를 알 때까지 ADE의 이름으로 등록됐지만 번호를 모르는 것은 넣지 않습니다.
 2. `TriageClaimer`가 하나를 골라 `RUNNING`으로 바꾸고 자원을 예약한다. 저장소에 권한이 있는 사람의 이슈가 먼저다. 구독의 동시 실행 수는 차지하지 않지만 사용 한도와 예산은 지킨다(`ResourceReserver.reserveAside`).
 3. `IssueTriager`가 이슈, README, `INTENT.md`, 다른 이슈의 제목을 모아 모델에 묻는다. `ClaudeCliIssueClassifier`가 작업 공간을 연결하지 않은 container에서 도구 없는 Claude Code를 실행한다. CLI는 도구가 없어도 글에 있는 `@경로`의 파일을 스스로 읽어 붙이므로, 이 기능을 끄고(`CLAUDE_CODE_DISABLE_ATTACHMENTS`) 글의 `@`도 다른 글자로 바꾼다.
 4. `TriageAnswerReader`가 답의 형식을 확인한다. 모르는 값이 있거나 목록에 없는 이슈를 중복이라고 하면 답을 버리고 다시 묻는다. 이유에서는 멘션, 링크, HTML을 뺀다. 모델이 오류를 내면 그 내용은 화면에만 보여 주고 공개 댓글에는 적지 않는다.
@@ -533,7 +560,7 @@ flowchart LR
 
 이슈 자동 처리를 켠 프로젝트에서 `ade` 라벨이 붙은 이슈의 작업을 시작한다. 라벨을 한 번 붙인 것이 `issue_assignment`의 행 하나이고, 그 행에 시작한 작업이나 시작하지 않은 이유가 있다. 라벨을 붙인 때(GitHub의 시각)가 유일 제약에 들어 있어, 서버가 다시 켜져도 같은 라벨로 두 번 시작하지 않는다.
 
-1. 1분마다 `AssignmentStopper`가 라벨로 시작해 아직 PR을 열지 않은 작업의 이슈를 하나씩 읽어, 라벨이 없어졌으면 취소한다. 설정을 끄거나 프로젝트를 멈춰도 한다. 그다음 `IssueAssigner`가 라벨이 붙은 열린 이슈의 목록을 읽는다. 이슈 하나를 처리하지 못해도 나머지는 이어서 한다(`forEachIssue`).
+1. 1분마다 `AssignmentStopper`가 라벨로 시작해 아직 PR을 열지 않은 작업을 확인합니다. 담당자 없이 `ade` 라벨이 붙은 열린 이슈 목록에 없으면 개별 조회로 다시 확인한 뒤 취소합니다. 설정을 끄거나 프로젝트를 멈춰도 확인합니다. 그다음 `IssueAssigner`가 라벨이 붙은 열린 이슈를 [마지막 페이지까지 읽습니다](#열린-이슈-수집). 이슈 하나를 처리하지 못해도 나머지는 이어서 합니다(`forEachIssue`).
 2. `AdeLabelReader`가 라벨을 누가 언제 붙였는지 이슈의 이벤트에서 읽고, 사람이면 쓰기 권한을 확인한다. 이슈의 `updated_at`이 그대로면 앞에서 읽은 것을 쓴다. 설정을 켜기 전에 붙인 라벨은 보지 않는다.
 3. `AssignmentStarter`가 나머지 조건(분류 중, 라벨보다 나중에 나온 질문과 답, 먼저 끝나야 할 이슈, 겹치는 작업과 PR)을 확인하고 `TaskSubmitter`로 접수한다. 작업, `issue_assignment`의 행, 시작 댓글을 한 트랜잭션에 저장한다.
    분류하다가 물은 질문이나 그 답이 라벨보다 나중이면, 라벨을 붙인 사람은 그것을 보지 못한 것이다. 그래서 답을 반영해 다시 분류한 결과가 "작업 필요"일 때만 시작하고, 아니면 이유를 적고 라벨을 다시 붙여 달라고 한다(`LaterDecision`). 질문을 보고 붙인 라벨이면 바로 시작하고 질문은 취소한다. 완료 조건만 묻는 질문이면 할 일은 분명하므로, 보지 못하고 붙인 라벨이어도 시작한다.

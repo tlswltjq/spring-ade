@@ -12,6 +12,7 @@ import com.ade.domain.RepositoryRef
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.security.PrivateKey
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -78,15 +79,61 @@ class HttpIssueTrackerTest {
     }
 
     @Test
-    @DisplayName("열린 이슈와 PR은 500개까지만 읽는다")
+    @DisplayName("참고 목록에 쓰는 열린 이슈와 PR은 500개까지만 읽는다")
     fun limitsOpen() {
         (1..6).forEach { page -> responses[openPage(page)] = 200 to (1..100).joinToString(",", "[", "]") { issue(page * 1000 + it) } }
 
         assertEquals(500, tracker.findOpen(SAMPLE).size)
         assertEquals((1..5).map(::openPage), requests)
+    }
 
-        responses["GET /issues?state=open&labels=ade&sort=created&direction=asc&per_page=100&page=1"] = 200 to "[${issue(1)},${issue(2, extra = ""","pull_request":{"url":"x"}""")},${issue(3)}]"
-        assertEquals(listOf(1, 3), tracker.findOpen(SAMPLE, IssueLabel.ADE).map { it.number })
+    @Test
+    @DisplayName("기준 시각 이후에 등록한 이슈는 500개를 넘어도 모두 읽고, 그보다 앞의 것이 나온 쪽에서 그만둔다")
+    fun findsOpenSince() {
+        val since: Instant = Instant.parse("2026-12-24T00:00:00Z")
+        fun page(number: Int, old: Boolean = false): String = (1..100).joinToString(",", "[", "]") {
+            val issue: String = issue(number * 1000 + it, extra = if (it % 2 == 0) PULL_REQUEST else "")
+            if (old && it == 100) issue(number * 1000 + it).replace("2026-12-24T00:00:00Z", "2026-12-23T00:00:00Z") else issue
+        }
+        (1..6).forEach { responses[openPage(it)] = 200 to page(it) }
+        responses[openPage(7)] = 200 to page(7, old = true)
+        responses[openPage(8)] = 200 to page(8)
+
+        assertTrue(6099 in tracker.findOpenSince(SAMPLE, since).map { it.number })
+        assertEquals((1..7).map(::openPage), requests)
+
+        // 기준 시각 이후의 것이 없어도 참고 목록의 범위는 읽는다.
+        requests.clear()
+        tracker.findOpenSince(SAMPLE, since.plusSeconds(1))
+        assertEquals((1..5).map(::openPage), requests)
+
+        // 마지막 쪽에서 끝난다.
+        requests.clear()
+        responses[openPage(7)] = 200 to "[${issue(7001)}]"
+        assertTrue(7001 in tracker.findOpenSince(SAMPLE, since).map { it.number })
+        assertEquals((1..7).map(::openPage), requests)
+    }
+
+    @Test
+    @DisplayName("라벨이 붙은 열린 이슈는 PR이 섞여 500개를 넘어도 마지막 쪽까지 읽는다")
+    fun findsAllLabeled() {
+        (1..5).forEach { page -> responses[labeledPage(page)] = 200 to (1..100).joinToString(",", "[", "]") { issue((page - 1) * 100 + it, extra = if (it % 2 == 0) PULL_REQUEST else "") } }
+        // 499번 이슈가 다음 쪽에도 나온다. 500번은 PR이다.
+        responses[labeledPage(6)] = 200 to "[${issue(499)},${issue(501)}]"
+
+        assertEquals((1..499 step 2) + listOf(501), tracker.findOpen(SAMPLE, IssueLabel.ADE).map { it.number })
+        assertEquals((1..6).map(::labeledPage), requests)
+    }
+
+    @Test
+    @DisplayName("중간 쪽을 읽지 못하면 일부만 돌려주지 않고 예외다. 다시 읽으면 모두 읽는다")
+    fun failsWithoutPartialList() {
+        responses[labeledPage(1)] = 200 to (1..100).joinToString(",", "[", "]") { issue(it) }
+        responses[labeledPage(2)] = 502 to "{}"
+        assertThrows(GitHubUnavailableException::class.java) { tracker.findOpen(SAMPLE, IssueLabel.ADE) }
+
+        responses[labeledPage(2)] = 200 to "[${issue(101)}]"
+        assertEquals((1..101).toList(), tracker.findOpen(SAMPLE, IssueLabel.ADE).map { it.number })
     }
 
     @Test
@@ -478,6 +525,8 @@ class HttpIssueTrackerTest {
 
     private fun openPage(page: Int): String = "GET /issues?state=open&sort=created&direction=desc&per_page=100&page=$page"
 
+    private fun labeledPage(page: Int): String = "GET /issues?state=open&labels=ade&sort=created&direction=asc&per_page=100&page=$page"
+
     private fun lastPage(page: Int): String = """<https://api.github.com/repositories/1/issues/3/events?per_page=100&page=2>; rel="next", <https://api.github.com/repositories/1/issues/3/events?per_page=100&page=$page>; rel="last""""
 
     private fun eventPage(page: Int): String = "GET /issues/3/events?per_page=100&page=$page"
@@ -497,5 +546,6 @@ class HttpIssueTrackerTest {
 
     companion object {
         private const val APP_ID = 4242L
+        private const val PULL_REQUEST = ""","pull_request":{"url":"x"}"""
     }
 }

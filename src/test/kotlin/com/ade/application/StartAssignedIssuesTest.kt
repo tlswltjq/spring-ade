@@ -88,6 +88,22 @@ class StartAssignedIssuesTest(
     }
 
     @Test
+    @DisplayName("먼저 등록한 라벨 이슈 500개에 담당자가 있어도 다음 요청을 한 번만 접수합니다")
+    fun assignsBeyondReferenceLimit() {
+        for (number in 1..500) {
+            open(number, assignees = listOf(WRITER))
+            label(number)
+        }
+        open(501, createdAt = OLD.plusSeconds(1))
+        label(501)
+
+        repeat(2) { pass() }
+
+        assertEquals(501, tasks().single().issueNumber)
+        assertEquals(tasks().single().id, latest(501).taskId)
+    }
+
+    @Test
     @DisplayName("쓰기 권한이 있는 사람이 라벨을 붙이면 작업과 시작 댓글을 하나씩 만든다. 다시 실행해도 늘지 않는다")
     fun starts() {
         open(1)

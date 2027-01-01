@@ -35,7 +35,8 @@ class IssueCollector(
 
     fun collect() = projectCatalog.findReady().forEach { repository ->
         try {
-            if (repository.projectId != null && issueFlowRepository.findPolicy(repository.projectId).since != null) collect(repository.ref, repository.projectId)
+            val projectId: ProjectId = repository.projectId ?: return@forEach
+            issueFlowRepository.findPolicy(projectId).since?.let { collect(repository.ref, projectId, it) }
         } catch (e: Exception) {
             rethrowIfInterrupted(e)
             // 1분마다 되풀이될 수 있어 stack trace는 남기지 않는다.
@@ -43,8 +44,8 @@ class IssueCollector(
         }
     }
 
-    private fun collect(repository: RepositoryRef, projectId: ProjectId) {
-        val opened: List<OpenIssue> = issueTracker.findOpen(repository)
+    private fun collect(repository: RepositoryRef, projectId: ProjectId, enabledAt: Instant) {
+        val opened: List<OpenIssue> = issueTracker.findOpenSince(repository, enabledAt.minus(CLOCK_SKEW))
         issueTitles.remember(repository, opened.associate { it.number to it.title })
         val numbers: List<Int> = opened.map { it.number }
         val known: Set<Int> = issueTriageRepository.findKnown(projectId, numbers)
