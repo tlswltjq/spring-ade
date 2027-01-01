@@ -74,13 +74,13 @@ data class GateDismissal(val actor: Long?, val login: String?, val priorState: S
 
 data class GateReview(
     val url: String, val actor: Long?, val login: String, val reason: String, val at: Instant,
-    val state: ReviewState, val dismissal: GateDismissal?,
+    val state: ReviewState, val dismissal: GateDismissal?, val reviewId: Long? = null, val commit: String? = null,
 ) {
     companion object {
         fun from(remark: Remark, dismissals: Map<Long, GateDismissal>): GateReview {
             val review = checkNotNull(remark.review)
             val dismissal = if (review.state == ReviewState.DISMISSED) dismissals[review.id] else null
-            return GateReview(remark.url, remark.author.id, remark.author.login, remark.body.take(1000), remark.writtenAt, review.state, dismissal)
+            return GateReview(remark.url, remark.author.id, remark.author.login, remark.body.take(1000), remark.writtenAt, review.state, dismissal, review.id, review.commit)
         }
     }
 }

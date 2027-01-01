@@ -86,10 +86,12 @@ class OutsidePullRequestTest(
     @org.springframework.context.annotation.Primary
     class Checks : GateChecks {
         var valid = false
+        var sharedHead = false
+        var dismissed = emptyMap<Long, GateDismissal>()
         var published: GateEntry? = null
         override fun ci(repo: RepositoryRef, context: GateContext) = GateCi("1/1", true, true)
-        override fun dismissals(repo: RepositoryRef, number: Int) = emptyMap<Long, com.ade.domain.GateDismissal>()
-        override fun shared(repo: RepositoryRef, context: GateContext) = false
+        override fun dismissals(repo: RepositoryRef, number: Int) = dismissed
+        override fun shared(repo: RepositoryRef, context: GateContext) = sharedHead
         override fun protectedByRules(repo: RepositoryRef, context: GateContext) = valid
         override fun publish(repo: RepositoryRef, entry: GateEntry) { published = entry }
         override fun confirmed(repo: RepositoryRef, entry: GateEntry) = published?.id == entry.id
@@ -114,6 +116,12 @@ class OutsidePullRequestTest(
         answer("문서입니다.\nGRADE: T1\nVERDICT: MERGE")
         open(12)
         blocked = true
+        checks.published = null
+        checks.sharedHead = true
+        track(2)
+        assertNull(checks.published)
+        assertTrue(pullRequests.merged.isEmpty())
+        checks.sharedHead = false
         val task = review()
         track()
         assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
@@ -139,7 +147,23 @@ class OutsidePullRequestTest(
         track(3)
         assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW APPROVED"), fixes(task))
         assertTrue(checkNotNull(checks.published).record.result.allowed)
+        val at = Instant.now()
+        fun verdict(state: ReviewState) = Remark("review-21", IssueAuthor("octo", "OWNER", 7), "", at,
+            review = SubmittedReview(state, commit(12, 1), 21))
+        val approved = verdict(ReviewState.APPROVED)
+        say(12, approved)
+        track()
+        assertEquals(21L, checks.published?.record?.githubReviews?.single()?.reviewId)
         push(12, 2)
+        track()
+        comments.remarks.remove(approved)
+        checks.dismissed = mapOf(21L to GateDismissal(17, "owner", "approved", "철회합니다.", Instant.now()))
+        say(12, verdict(ReviewState.DISMISSED))
+        track()
+        val audit = checkNotNull(checks.published).record.githubReviews.single()
+        assertEquals(commit(12, 1), audit.commit)
+        assertEquals(17L, audit.dismissal?.actor)
+        assertNull(checks.published?.record?.approval)
         blocked = false
         track()
         assertFalse(checkNotNull(checks.published).record.result.allowed)
@@ -199,6 +223,10 @@ class OutsidePullRequestTest(
 
     @BeforeEach
     fun clean() {
+        checks.valid = false
+        checks.sharedHead = false
+        checks.dismissed = emptyMap()
+        checks.published = null
         listOf("auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()

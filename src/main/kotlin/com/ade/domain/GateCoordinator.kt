@@ -100,6 +100,8 @@ class GateCoordinator(
             }
             if (!entry.published || record.result.allowed && !checks.confirmed(task.repository, entry)) {
                 try {
+                    // 검사 결과는 PR이 아닌 커밋에 연결됩니다. 대기와 보류 판정에도 같은 제한을 적용합니다.
+                    if (checks.shared(task.repository, context)) return strict
                     checks.publish(task.repository, entry)
                     gates.mark(entry.id, null)
                 } catch (e: Exception) {
@@ -128,7 +130,8 @@ class GateCoordinator(
         val ctx = context(c, settings)
         if (ctx != previous.context) return begin(c, ctx)
         val talk = comments.read(repository, number)
-        val decisions = talk.reviews.filter { it.author.id == settings.approverId && it.review?.commit == head }
+        // 새 커밋을 올린 뒤 이전 승인을 철회할 수도 있습니다. 병합 자격은 아래에서 현재 커밋으로 제한합니다.
+        val decisions = talk.reviews.filter { it.author.id == settings.approverId }
         val dismissals = if (decisions.any { it.verdict == ReviewState.DISMISSED }) checks.dismissals(repository, number) else emptyMap()
         val seed = previous.copy(githubReviews = decisions.map { GateReview.from(it, dismissals) })
         fun wait(reason: String) = seed.copy(result = ReviewDecision.waiting(reason), decision = null, owner = null, approval = null)
