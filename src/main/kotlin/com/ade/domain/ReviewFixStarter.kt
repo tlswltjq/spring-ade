@@ -91,11 +91,11 @@ class ReviewFixStarter(
     // 질문에 Request changes로 답하고 needs-human 라벨을 뗐는지(LabelAnswerer). 답으로 저장한 글의 주소(InquiryAnswer.url)가 이 리뷰일 때만 그렇다.
     // 글이 같거나 쓴 때가 가깝다는 것으로 짐작하지 않는다. 받지 않은 리뷰나 답한 뒤에 같은 말로 다시 남긴 리뷰까지 빼면 시킨 일을 알리지 않고 빠뜨린다. 두 번 고치는 것이 빠뜨리는 것보다 낫다.
     // 줄에 단 댓글은 답에 넣지 않으므로 그런 리뷰는 시킨 것으로 둔다. 화면이나 "/ade Q12 2"로 답했으면 답의 주소가 리뷰가 아니라, 함께 남긴 리뷰는 시킨 것이다.
-    // 리뷰에 번호를 적은 질문 가운데 이 리뷰로 답하지 않은 것이 있어도 그렇다. 이미 끝났거나, 화면에서 먼저 답했거나, 받지 않아 다시 답한 질문에 적은 글은 넘기지 않았다.
+    // 리뷰의 글 가운데 답에 넣지 않은 것이 있어도 그렇다(AnswerPart.isWhollyRead). 이 리뷰로 답하지 않은 질문의 번호로 적은 줄과, 질문이 여럿일 때 번호 없이 고른 글이다.
     private fun isAnswerByLabel(remark: Remark, remarks: List<Remark>, inquiries: List<Inquiry>): Boolean {
         if (remark.verdict != ReviewState.CHANGES_REQUESTED || remarks.any { it.line != null && it.author.login == remark.author.login && it.writtenAt == remark.writtenAt }) return false
-        val answered: Set<Long> = inquiries.filter { inquiry -> inquiry.isAnsweredByLabel && inquiry.answer?.url?.let { Remark.keyOf(it) } == remark.key }.map { it.id.value }.toSet()
-        return answered.isNotEmpty() && answered.containsAll(AnswerPart.labelsOf(remark, inquiries))
+        val answered: List<Inquiry> = inquiries.filter { inquiry -> inquiry.isAnsweredByLabel && inquiry.answer?.url?.let { Remark.keyOf(it) } == remark.key }
+        return answered.isNotEmpty() && AnswerPart.isWhollyRead(remark, inquiries, answered)
     }
 
     // 저장소에 권한이 있어도 시킬 수 없는 사람(RequestPolicy)이 시켰거나, 프로젝트를 멈춘 사이에 시킨 것은 뺀다. 하지 않고 agent에 넘기지도 않는다.

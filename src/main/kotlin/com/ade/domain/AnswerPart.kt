@@ -29,12 +29,18 @@ class AnswerPart private constructor(
             return !BARE_NUMBER.matches(InquiryRemark.withoutAnySignature(text)) && open.none { it.id.value == InquiryRemark.splitLabel(text)?.first }
         }
 
-        // 이 글에서 줄 앞에 번호를 적어 답하려던 질문. asked는 그 이슈나 PR에서 물은 질문 모두다. 이미 끝난 질문을 말하기만 한 줄은 세지 않는다(split과 같다).
-        fun labelsOf(remark: Remark, asked: List<Inquiry>): Set<Long> {
+        // 이 글이 answered(이 글로 답한 질문)의 답에 모두 들어갔는지. asked는 그 이슈나 PR에서 물은 질문 모두다. 줄 앞의 번호는 split과 같게 찾는다.
+        // 번호를 적은 질문 가운데 이 글로 답하지 않은 것이 있으면 그 줄은 넣지 않았다. 이미 끝났거나, 화면에서 먼저 답했거나, 받지 않아 다시 답한 질문이다.
+        // 번호를 적은 줄보다 앞에 번호 없이 고른 글도 넣지 않았을 수 있다. 질문이 여럿이면 어느 질문의 것인지 알 수 없다(WrittenAnswer).
+        fun isWhollyRead(remark: Remark, asked: List<Inquiry>, answered: List<Inquiry>): Boolean {
             val ids: Set<Long> = asked.map { it.id.value }.toSet()
             val late: Set<Long> = asked.filter { it.closedAt?.isBefore(remark.writtenAt) == true }.map { it.id.value }.toSet()
             val lines: List<String> = InquiryRemark.bodyOf(remark).lines().map { unwrapLabel(it, ids) }
-            return startsOf(lines, ids, late).mapNotNull { labelOf(lines[it]) }.toSet()
+            val starts: List<Int> = startsOf(lines, ids, late)
+            if (starts.isEmpty()) return true
+            if (!answered.map { it.id.value }.containsAll(starts.mapNotNull { labelOf(lines[it]) })) return false
+            val before: String = lines.take(starts.first()).joinToString("\n").trim()
+            return withoutQuotes(before).isEmpty() || answered.none { AnswerStatement(AnswerPart(null, before, remark), it).isDecision }
         }
 
         fun withoutQuotes(text: String): String = text.lines().filterNot { isQuote(it) }.joinToString("\n").trim()
