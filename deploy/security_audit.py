@@ -56,7 +56,7 @@ def github(repo, token):
 def settings(repo):
     # 입력은 main에서 owner/name으로 제한하고 SQL에는 16진수만 삽입합니다.
     sql = """
-        select g.id, p.state, coalesce(f.mode,'OFF'), coalesce(a.mode,'OFF'),
+        select g.id, p.state, coalesce(f.mode,'OFF'), if(a.halted_reason is not null and a.mode='OFF','HALTED',coalesce(a.mode,'OFF')),
                coalesce(a.goal_only,0), coalesce(a.scope,'DOCUMENTS')
         from ade.github_repository g join ade.project p on p.repository_id=g.id
         left join ade.project_issue_flow f on f.project_id=p.id
@@ -97,18 +97,22 @@ def names(values):
     return ", ".join(sorted(set(field(v) for v in values))) or "없음"
 
 
-def collaborators(fetch):
-    counts = Counter()
+def pages(fetch, path):
     for page in range(1, 101):
-        users = items(fetch("/collaborators?per_page=100&page=%d" % page))
-        counts.update(field(user["role_name"]) for user in users)
-        if len(users) < 100:
-            return ", ".join("%s %d명" % pair for pair in sorted(counts.items())) or "없음"
+        batch = items(fetch(path + "?per_page=100&page=%d" % page))
+        yield from batch
+        if len(batch) < 100:
+            return
     raise Unknown("목록 조회 한도 초과")
 
 
+def collaborators(fetch):
+    counts = Counter(field(user["role_name"]) for user in pages(fetch, "/collaborators"))
+    return ", ".join("%s %d명" % pair for pair in sorted(counts.items())) or "없음"
+
+
 def ruleset(fetch, branch):
-    rules = items(fetch("/rules/branches/" + branch))
+    rules = list(pages(fetch, "/rules/branches/" + branch))
     kinds = names(rule["type"] for rule in rules)
     checks = [check["context"] for rule in rules if rule["type"] == "required_status_checks"
               for check in items(rule["parameters"]["required_status_checks"])]
@@ -119,7 +123,7 @@ def protection(fetch, branch):
     path = "/branches/" + branch
     state = fetch(path)["protected"]
     if state is False:
-        return "보호 꺼짐 · 필수 상태 검사 없음"
+        return "보호 꺼짐 · 기존 브랜치 보호 필수 상태 검사 없음"
     if state is not True:
         raise Unknown("보호 여부 미확인")
     try:
@@ -185,7 +189,7 @@ def report(fetch, project):
     gh("협업자", lambda: collaborators(fetch), "관리 및 쓰기 권한으로 설정이나 코드를 바꿀 수 있습니다. 역할별 인원을 검토하세요.")
     gh("기본 브랜치", lambda: metadata("default_branch"), "아래 보호 설정의 대상입니다. 실제 병합 대상과 비교하세요.")
     gh("규칙 세트 적용 규칙", lambda: ruleset(fetch, branch()), "규칙 유형과 필수 상태 검사 이름을 CI 및 리뷰 정책과 비교하세요.")
-    gh("브랜치 보호", lambda: protection(fetch, branch()), "보호가 꺼져 있으면 리뷰를 강제할 수 없습니다. 우회 권한도 확인하세요.")
+    gh("브랜치 보호", lambda: protection(fetch, branch()), "기존 브랜치 보호와 별도로 규칙 세트도 리뷰를 요구할 수 있습니다. 규칙 세트와 함께 우회 권한을 확인하세요.")
     gh("상호작용 제한", lambda: interactions(fetch), "GitHub의 참여 제한은 만료될 수 있습니다. ADE 명령 권한도 확인하세요.")
     gh("Actions 기본 토큰", lambda: workflow(fetch), "워크플로에서 권한을 바꿀 수 있습니다. 쓰기 권한이 필요한 작업을 확인하세요.")
     gh("포크 실행 승인", lambda: field(fetch("/actions/permissions/fork-pr-contributor-approval")["approval_policy"]),
@@ -199,23 +203,37 @@ def report(fetch, project):
             raise Unknown("GitHub 저장소 ID 대조 불가")
         if state != "READY":
             raise Unknown("프로젝트 상태 " + field(state))
-        if flow not in ("OFF", "TRIAGE", "AUTO") or mode not in ("OFF", "REVIEW", "MERGE"):
+        if flow not in ("OFF", "TRIAGE", "AUTO") or mode not in ("OFF", "REVIEW", "MERGE", "HALTED"):
             raise Unknown("지원하지 않는 설정")
         if goal not in ("0", "1") or scope not in ("DOCUMENTS", "SMALL_CHANGES"):
             raise Unknown("병합 범위 미확인")
         return flow, mode, goal, scope
 
     def ade(title, read, advice):
-        row("ADE 프로젝트 DB", title, lambda: read(*policy()), advice)
+        row("ADE Compose DB", title, lambda: read(*policy()), advice)
 
+    print("설치 폴더의 Compose DB 기준입니다. 실행 서버가 다른 DB를 사용하면 아래 설정은 유효하지 않습니다.")
     ade("이슈 분류", lambda f, m, g, s: f + " · " + flag(f != "OFF"),
         "외부 이슈도 분류 자원을 씁니다. 분류 상한을 확인하세요.")
     ade("구현 요청", lambda f, m, g, s: {"OFF": "라벨 요청 꺼짐", "TRIAGE": "쓰기 권한자의 ade 라벨",
         "AUTO": "쓰기 권한자의 ade 라벨과 조건을 충족한 작은 이슈 자동 시작"}[f],
         "일반 댓글은 실행 명령이 아닙니다. 앱의 일반 /ade 작업 명령은 신뢰 관계와 운영자 ID를 확인합니다. 질문 답변 권한은 별도입니다.")
-    ade("외부 PR 리뷰", lambda f, m, g, s: m + " · " + flag(m != "OFF"),
+    def outside_review(flow, mode, goal, scope):
+        if mode == "HALTED":
+            return "자동 병합 중단으로 리뷰 꺼짐"
+        outside = "REVIEW" if mode == "MERGE" and goal == "1" else mode
+        return outside + " · " + flag(outside != "OFF")
+
+    def merge(flow, mode, goal, scope):
+        if mode == "HALTED":
+            return "중단됨 · 프로젝트에서 중단 사유를 확인하세요."
+        if mode != "MERGE":
+            return "꺼짐"
+        return ("목표만" if goal == "1" else "켜짐") + " · " + scope
+
+    ade("외부 PR 리뷰", outside_review,
         "같은 저장소의 PR을 대상으로 합니다. 포크의 Actions 정책은 별도로 확인하세요.")
-    ade("자동 병합", lambda f, m, g, s: "꺼짐" if m != "MERGE" else ("목표만" if g == "1" else "켜짐") + " · " + s,
+    ade("자동 병합", merge,
         "ADE 설정만으로 GitHub 직접 병합을 제한할 수 없습니다. 기본 브랜치 보호를 확인하세요.")
 
 

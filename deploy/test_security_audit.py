@@ -12,7 +12,7 @@ class AuditTest(unittest.TestCase):
             "": {"id": 42, "visibility": "public", "default_branch": "a/b"},
             "/collaborators?per_page=100&page=1": [{"role_name": "admin", "login": "PRIVATE"}],
             "/branches/a%2Fb": {"protected": False},
-            "/rules/branches/a%2Fb": [],
+            "/rules/branches/a%2Fb?per_page=100&page=1": [],
             "/interaction-limits": {},
             "/actions/permissions/workflow": {"default_workflow_permissions": "read",
                                                "can_approve_pull_request_reviews": False},
@@ -41,13 +41,13 @@ class AuditTest(unittest.TestCase):
             self.assertIn(expected, text)
 
     def test_denied_rules_are_not_empty_rules(self):
-        self.data["/rules/branches/a%2Fb"] = audit.Unknown("HTTP 403")
+        self.data["/rules/branches/a%2Fb?per_page=100&page=1"] = audit.Unknown("HTTP 403")
         self.assertIn("규칙 세트 적용 규칙 — 미확인", self.report())
 
     def test_classic_and_ruleset_checks(self):
         self.data["/branches/a%2Fb"]["protected"] = True
         self.data["/branches/a%2Fb/protection"] = {"required_status_checks": {"contexts": ["ci"]}}
-        self.data["/rules/branches/a%2Fb"] = [
+        self.data["/rules/branches/a%2Fb?per_page=100&page=1"] = [
             {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}}]
         text = self.report("42 READY AUTO MERGE 1 DOCUMENTS")
         for expected in ("ci", "test", "목표만", "AUTO"):
@@ -122,3 +122,27 @@ class AuditTest(unittest.TestCase):
         self.assertIn("보호 켜짐", text)
         self.assertNotIn("보호 꺼짐", text)
         self.assertIn("HTTP 403", text)
+
+    def test_goal_only_reviews_external_prs(self):
+        text = self.report("42 READY AUTO MERGE 1 DOCUMENTS")
+        self.assertIn("외부 PR 리뷰 — REVIEW", text)
+        self.assertIn("목표만", text)
+
+    def test_second_page_and_unavailable_page(self):
+        path = "/rules/branches/a%2Fb?per_page=100&page="
+        self.data[path + "1"] = [{"type": "pull_request"}] * 100
+        self.data[path + "2"] = [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "late-check"}]}}]
+        self.assertIn("late-check", self.report())
+        self.data[path + "2"] = audit.Unknown("HTTP 403")
+        self.assertIn("규칙 세트 적용 규칙 — 미확인", self.report())
+
+    def test_protection_advice_includes_rulesets(self):
+        self.assertIn("규칙 세트와 함께", self.report())
+
+    def test_halted_is_distinct_from_disabled(self):
+        self.assertIn("자동 병합 — 중단됨", self.report("42 READY AUTO HALTED 0 DOCUMENTS"))
+
+    def test_incomplete_list_never_returns_partial_count(self):
+        with self.assertRaises(audit.Unknown):
+            list(audit.pages(lambda _: [None] * 100, "/rules"))
