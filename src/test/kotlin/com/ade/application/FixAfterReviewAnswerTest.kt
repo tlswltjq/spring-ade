@@ -268,6 +268,18 @@ class FixAfterReviewAnswerTest(
 
     // ---- 도구
 
+    @Test
+    @DisplayName("조건만 적은 Request changes 뒤에 댓글로 번호를 골랐으면, 답의 주소는 댓글이라 리뷰는 이어서 고친다. 빠뜨리는 것보다 두 번 고치는 쪽을 택했다(#423)")
+    fun fixesReviewReadBesideChoosingComment() {
+        val question: Inquiry = askOnTrackedPullRequest(askedAgo = 600)
+        review("버튼 색은 그대로 둡니다.", id = 9, at = Instant.now().minusSeconds(300))
+        sayOnPullRequest("2")
+        unlabelByOwner()
+        keep()
+        assertEquals("2 저것\n덧붙인 말: 버튼 색은 그대로 둡니다.", describe(find(question)), lastComment())
+        assertEquals("true [REVIEW]", fix(question))
+    }
+
     private fun unlabelByOwner() = issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR)
 
     private fun sayOnPullRequest(text: String, by: IssueAuthor = IssueAuthor("owner", "OWNER", OPERATOR), at: Instant = Instant.now()) {
