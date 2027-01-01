@@ -2,6 +2,7 @@ package com.ade.application
 
 import com.ade.ProjectAppTest
 import com.ade.TestGoals
+import com.ade.domain.CiStatus
 import com.ade.domain.Goal
 import com.ade.domain.GoalAdvancer
 import com.ade.domain.GoalStatus
@@ -20,10 +21,18 @@ import com.ade.domain.OpenIssue
 import com.ade.domain.PostedComment
 import com.ade.domain.Project
 import com.ade.domain.ProjectState
+import com.ade.domain.PullRequestSnapshot
+import com.ade.domain.PullRequestState
 import com.ade.domain.Remark
+import com.ade.domain.RemarkedLine
+import com.ade.domain.ReviewFixStarter
+import com.ade.domain.ReviewState
+import com.ade.domain.SubmittedReview
 import com.ade.domain.TaskId
 import com.ade.storage.GoalRepository
 import com.ade.storage.InquiryRepository
+import com.ade.storage.TaskFixRepository
+import com.ade.storage.TaskRepository
 import com.ade.testAgent
 import java.time.Instant
 import org.junit.jupiter.api.AfterEach
@@ -53,6 +62,9 @@ class AnswerByLabelFlowTest(
     @param:Autowired private val inquiryRepository: InquiryRepository,
     @param:Autowired private val transactionTemplate: TransactionTemplate,
     @param:Autowired private val goals: TestGoals,
+    @param:Autowired private val reviewFixStarter: ReviewFixStarter,
+    @param:Autowired private val taskRepository: TaskRepository,
+    @param:Autowired private val taskFixRepository: TaskFixRepository,
 ) : ProjectAppTest() {
     private lateinit var project: Project
     private var written = 0
@@ -71,7 +83,7 @@ class AnswerByLabelFlowTest(
     @AfterEach
     fun clean() {
         goals.clean()
-        listOf("needs_human_label", "issue_request", "issue_watch", "issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "reply", "restored_task", "restoration", "auto_merge", "project_auto_merge", "pull_request", "task_prior", "task", "agent_version", "agent")
+        listOf("needs_human_label", "issue_request", "issue_watch", "issue_assignment", "issue_triage", "project_issue_flow", "issue_title", "reply", "restored_task", "restoration", "auto_merge", "project_auto_merge", "pull_request", "task_fix", "task_prior", "task", "agent_version", "agent")
             .forEach { jdbcClient.sql("delete from $it").update() }
     }
 
@@ -132,6 +144,97 @@ class AnswerByLabelFlowTest(
     }
 
     // GitHub에서 읽은 질문의 댓글. PR인지는 이것으로 안다.
+    // ---- GitHub 리뷰로 답한 경우
+
+    @Test
+    @DisplayName("PR의 질문에 Request changes로 답하고 라벨을 뗐으면, 그 답으로 작업을 끝낸 뒤 같은 리뷰를 다시 고치지 않는다")
+    fun doesNotFixAnswerAgain() {
+        val question: Inquiry = answerByReview("2\n버튼 색은 그대로 둡니다.")
+        assertEquals("2 저것\n덧붙인 말: 버튼 색은 그대로 둡니다.", describe(find(question)), lastComment())
+        assertEquals("false []", fixAfterAnswer(question))
+    }
+
+    @Test
+    @DisplayName("같은 리뷰에서 줄에도 댓글을 달았으면, 줄에 단 것은 답에 넣지 않았으므로 이어서 고친다")
+    fun fixesLineCommentsOfAnswer() {
+        val question: Inquiry = answerByReview("2", isWithLine = true)
+        assertEquals("2 저것", describe(find(question)), lastComment())
+        assertEquals("true [REVIEW]", fixAfterAnswer(question))
+    }
+
+    @Test
+    @DisplayName("Request changes를 남기고 ADE 화면에서 답했으면, 리뷰는 답이 아니므로 이어서 고친다")
+    fun fixesReviewBesideAnswer() {
+        val question: Inquiry = askOnTrackedPullRequest()
+        review("버튼 색을 파란색으로 바꿔 주세요.")
+        answerInquiry.execute(question.id, InquiryChoice.Option(1), viewer)
+        assertEquals("true [REVIEW]", fixAfterAnswer(question))
+    }
+
+    @Test
+    @DisplayName("Request changes 뒤에 댓글로 조건을 덧붙여 답했어도, 리뷰까지 답으로 읽었으므로 다시 고치지 않는다")
+    fun doesNotFixEarlierReviewOfAnswer() {
+        val question: Inquiry = askOnTrackedPullRequest(askedAgo = 600)
+        review("2\n버튼 색은 그대로 둡니다.", at = Instant.now().minusSeconds(300))
+        sayOnPullRequest("테스트도 추가해 주세요.")
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR)
+        keep()
+        assertEquals("2 저것\n덧붙인 말: 버튼 색은 그대로 둡니다.\n\n테스트도 추가해 주세요.", describe(find(question)), lastComment())
+        assertEquals("false []", fixAfterAnswer(question))
+    }
+
+    @Test
+    @DisplayName("Request changes를 남기고 질문에는 /ade 명령어로 답했으면, 명령어만 답이므로 리뷰는 이어서 고친다")
+    fun fixesReviewBesideCommand() {
+        val question: Inquiry = askOnTrackedPullRequest(askedAgo = 600)
+        review("버튼 색을 파란색으로 바꿔 주세요.", at = Instant.now().minusSeconds(300))
+        sayOnPullRequest("/ade ${question.id.label} 1")
+        submitIssueRequests.execute()
+        assertEquals("1 이것", describe(find(question)), lastComment())
+        assertEquals("true [REVIEW]", fixAfterAnswer(question))
+    }
+
+    // PR의 댓글은 이슈의 댓글로도, PR에서 오간 말로도 읽힌다.
+    private fun sayOnPullRequest(text: String) {
+        say(30, text, IssueAuthor("owner", "OWNER", OPERATOR))
+        comments.remarks += comments.posted.last().remark
+    }
+
+    private fun answerByReview(text: String, isWithLine: Boolean = false): Inquiry {
+        val question: Inquiry = askOnTrackedPullRequest()
+        review(text, isWithLine)
+        issueTracker.unlabel(30, IssueLabel.NEEDS_HUMAN, "owner", userId = OPERATOR)
+        keep()
+        return question
+    }
+
+    private fun askOnTrackedPullRequest(askedAgo: Long = 0): Inquiry {
+        issueTracker.writers += "owner"
+        issueTracker.pullRequests[30] = emptySet()
+        return askTask(30, isOpened = true).also {
+            postQuestionOnPullRequest()
+            jdbcClient.sql("update reply r join inquiry q on q.asked_at = r.created_at set r.created_at = r.created_at - interval ? second, r.sent_at = r.sent_at - interval ? second, q.asked_at = q.asked_at - interval ? second").params(askedAgo, askedAgo, askedAgo).update()
+            jdbcClient.sql("insert into pull_request (task_id, pr_number, state, person_commits, opened_at) values (?, 30, 'OPEN', 0, utc_timestamp(6) - interval 1 hour)").param((it.subject as InquirySubject.OfTask).taskId.value).update()
+            jdbcClient.sql("update task set pr_url = 'https://github.test/pull/30' where id = ?").param((it.subject as InquirySubject.OfTask).taskId.value).update()
+        }
+    }
+
+    private fun review(text: String, isWithLine: Boolean = false, at: Instant = Instant.now()) {
+        val author = IssueAuthor("owner", "OWNER", OPERATOR)
+        val review = SubmittedReview(ReviewState.CHANGES_REQUESTED, "c".repeat(40))
+        comments.remarks += Remark("https://github.test/pull/30#pullrequestreview-9", author, text, at, review = review)
+        if (isWithLine) comments.remarks += Remark("https://github.test/pull/30#discussion_r9", author, "이름이 깁니다", at, RemarkedLine("a.kt", 3, "+val name = 1"), review)
+    }
+
+    // 답을 반영해 작업을 끝내고 PR로 돌아온 뒤, PR의 댓글을 다시 읽는다.
+    private fun fixAfterAnswer(question: Inquiry): String {
+        val taskId: TaskId = (question.subject as InquirySubject.OfTask).taskId
+        jdbcClient.sql("update task set status = 'PR_OPENED' where id = ?").param(taskId.value).update()
+        val now = PullRequestSnapshot(PullRequestState.OPEN, "c".repeat(40), Instant.now().minusSeconds(3600), endedAt = null, updatedAt = Instant.now(), conflicted = false)
+        val isStarted: Boolean = reviewFixStarter.start(checkNotNull(taskRepository.find(taskId)), now, CiStatus.PASSED, conflicted = false)
+        return "$isStarted ${taskFixRepository.findAll(taskId).map { it.cause.kind }}"
+    }
+
     // ---- 두 번째 재검증에서 나온 것
 
     @Test
