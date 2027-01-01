@@ -5,10 +5,13 @@ import java.time.Instant
 // 이슈를 접수하고 할당하는 데 필요한 것을 읽고, 라벨을 붙이고 뗀다. 구현은 storage에 둔다(HttpIssueTracker).
 // GitHub에 연결하지 못하면 GitHubUnavailableException, 권한이나 저장소의 설정을 고쳐야 하면 IllegalStateException이다.
 interface IssueTracker {
-    // 열린 이슈. 최근에 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
+    // 열린 이슈. 최근에 등록한 것부터 PR을 포함해 MAX_ISSUES개까지 읽고 PR은 제외한다. 참고 목록에 쓴다.
     fun findOpen(repository: RepositoryRef): List<OpenIssue>
 
-    // 그 라벨이 붙은 열린 이슈. 먼저 등록한 것부터 최대 MAX_ISSUES개다. PR은 제외한다.
+    // 열린 이슈. findOpen의 범위에 더해, since 이후에 등록한 것은 개수와 상관없이 모두 읽는다. 최근에 등록한 것부터다. PR은 제외한다.
+    fun findOpenSince(repository: RepositoryRef, since: Instant): List<OpenIssue>
+
+    // 그 라벨이 붙은 열린 이슈 전부. 먼저 등록한 것부터다. PR은 제외한다. 한 쪽이라도 읽지 못하면 일부만 돌려주지 않고 예외다.
     fun findOpen(repository: RepositoryRef, label: IssueLabel): List<OpenIssue>
 
     // 닫혔거나 없거나 PR이면 null이다. 저장소를 볼 수 없으면 예외다.
