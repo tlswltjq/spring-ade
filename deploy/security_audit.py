@@ -56,13 +56,13 @@ def github(repo, token):
 def settings(repo):
     # 입력은 main에서 owner/name으로 제한하고 SQL에는 16진수만 삽입합니다.
     sql = """
-        select g.id, p.state, coalesce(f.mode,'OFF'), if(a.halted_reason is not null and a.mode='OFF','HALTED',coalesce(a.mode,'OFF')),
-               coalesce(a.goal_only,0), coalesce(a.scope,'DOCUMENTS')
+        select g.id, p.state, coalesce(f.mode,'OFF'), coalesce(a.mode,'OFF'),
+               coalesce(a.goal_only,0), coalesce(a.scope,'DOCUMENTS'), a.halted_reason is not null
         from ade.github_repository g join ade.project p on p.repository_id=g.id
         left join ade.project_issue_flow f on f.project_id=p.id
         left join ade.project_auto_merge a on a.project_id=p.id
-        where lower(g.full_name)=0x%s and g.has_access=1 limit 2
-    """ % repo.lower().encode("ascii").hex()
+        where hex(lower(g.full_name))='%s' and g.has_access=1 limit 2
+    """ % repo.lower().encode("ascii").hex().upper()
     try:
         result = subprocess.run(
             ["runuser", "-u", "ade", "--", "env", "HOME=/home/ade", "docker", "compose",
@@ -196,36 +196,35 @@ def report(fetch, project):
        "외부 코드 실행 범위를 결정합니다. 승인 대상과 워크플로를 함께 확인하세요.")
 
     def policy():
-        if not project or len(project.split()) != 6:
+        if not project or len(project.split()) != 7:
             raise Unknown("등록 프로젝트 또는 DB 조회 확인 필요")
-        repo_id, state, flow, mode, goal, scope = project.split()
+        repo_id, state, flow, mode, goal, scope, halted = project.split()
         if str(meta.get("id")) != repo_id:
             raise Unknown("GitHub 저장소 ID 대조 불가")
         if state != "READY":
             raise Unknown("프로젝트 상태 " + field(state))
-        if flow not in ("OFF", "TRIAGE", "AUTO") or mode not in ("OFF", "REVIEW", "MERGE", "HALTED"):
+        if flow not in ("OFF", "TRIAGE", "AUTO") or mode not in ("OFF", "REVIEW", "MERGE"):
             raise Unknown("지원하지 않는 설정")
-        if goal not in ("0", "1") or scope not in ("DOCUMENTS", "SMALL_CHANGES"):
+        if halted not in ("0", "1") or goal not in ("0", "1") or scope not in ("DOCUMENTS", "SMALL_CHANGES"):
             raise Unknown("병합 범위 미확인")
-        return flow, mode, goal, scope
+        return flow, mode, goal, scope, halted
 
     def ade(title, read, advice):
         row("ADE Compose DB", title, lambda: read(*policy()), advice)
 
     print("설치 폴더의 Compose DB 기준입니다. 실행 서버가 다른 DB를 사용하면 아래 설정은 유효하지 않습니다.")
-    ade("이슈 분류", lambda f, m, g, s: f + " · " + flag(f != "OFF"),
+    ade("이슈 분류", lambda f, m, g, s, h: f + " · " + flag(f != "OFF"),
         "외부 이슈도 분류 자원을 씁니다. 분류 상한을 확인하세요.")
-    ade("구현 요청", lambda f, m, g, s: {"OFF": "라벨 요청 꺼짐", "TRIAGE": "쓰기 권한자의 ade 라벨",
+    ade("구현 요청", lambda f, m, g, s, h: {"OFF": "라벨 요청 꺼짐", "TRIAGE": "쓰기 권한자의 ade 라벨",
         "AUTO": "쓰기 권한자의 ade 라벨과 조건을 충족한 작은 이슈 자동 시작"}[f],
         "일반 댓글은 실행 명령이 아닙니다. 앱의 일반 /ade 작업 명령은 신뢰 관계와 운영자 ID를 확인합니다. 질문 답변 권한은 별도입니다.")
-    def outside_review(flow, mode, goal, scope):
-        if mode == "HALTED":
-            return "자동 병합 중단으로 리뷰 꺼짐"
+
+    def outside_review(flow, mode, goal, scope, halted):
         outside = "REVIEW" if mode == "MERGE" and goal == "1" else mode
         return outside + " · " + flag(outside != "OFF")
 
-    def merge(flow, mode, goal, scope):
-        if mode == "HALTED":
+    def merge(flow, mode, goal, scope, halted):
+        if halted == "1":
             return "중단됨 · 프로젝트에서 중단 사유를 확인하세요."
         if mode != "MERGE":
             return "꺼짐"

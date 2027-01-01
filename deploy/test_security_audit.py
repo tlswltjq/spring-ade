@@ -1,4 +1,5 @@
 import io
+import sqlite3
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -19,7 +20,7 @@ class AuditTest(unittest.TestCase):
             "/actions/permissions/fork-pr-contributor-approval": {"approval_policy": "all_external_contributors"},
         }
 
-    def report(self, project="42 READY TRIAGE REVIEW 0 DOCUMENTS"):
+    def report(self, project="42 READY TRIAGE REVIEW 0 DOCUMENTS 0"):
         def fetch(path):
             result = self.data[path]
             if isinstance(result, Exception):
@@ -49,7 +50,7 @@ class AuditTest(unittest.TestCase):
         self.data["/branches/a%2Fb/protection"] = {"required_status_checks": {"contexts": ["ci"]}}
         self.data["/rules/branches/a%2Fb?per_page=100&page=1"] = [
             {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}}]
-        text = self.report("42 READY AUTO MERGE 1 DOCUMENTS")
+        text = self.report("42 READY AUTO MERGE 1 DOCUMENTS 0")
         for expected in ("ci", "test", "목표만", "AUTO"):
             self.assertIn(expected, text)
 
@@ -59,7 +60,7 @@ class AuditTest(unittest.TestCase):
         self.assertIn("read 1명", self.report())
 
     def test_repository_mismatch_and_missing_project(self):
-        for row in ("43 READY AUTO MERGE 0 DOCUMENTS", None):
+        for row in ("43 READY AUTO MERGE 0 DOCUMENTS 0", None):
             text = self.report(row)
             self.assertNotIn("MERGE", text)
             self.assertIn("미확인", text)
@@ -99,7 +100,7 @@ class AuditTest(unittest.TestCase):
         with patch("os.geteuid", return_value=0), patch("getpass.getpass", return_value="PRIVATE"), \
                 patch("security_audit.github", return_value=self.data.__getitem__), \
                 patch("subprocess.run") as run, redirect_stdout(io.StringIO()) as output:
-            run.return_value.stdout = "42 READY OFF OFF 0 DOCUMENTS"
+            run.return_value.stdout = "42 READY OFF OFF 0 DOCUMENTS 0"
             audit.main(["owner/repo", "--token"])
             self.assertNotIn("PRIVATE", output.getvalue())
             self.assertNotIn("PRIVATE", str(run.call_args))
@@ -112,7 +113,7 @@ class AuditTest(unittest.TestCase):
         self.assertIn("Actions 기본 토큰 — 미확인", self.report())
 
     def test_non_ready_and_ambiguous_projects(self):
-        for row in ("42 PAUSED AUTO MERGE 0 DOCUMENTS", "42 READY OFF OFF 0 DOCUMENTS\n41 READY AUTO MERGE 0 DOCUMENTS"):
+        for row in ("42 PAUSED AUTO MERGE 0 DOCUMENTS 0", "42 READY OFF OFF 0 DOCUMENTS 0\n41 READY AUTO MERGE 0 DOCUMENTS 0"):
             self.assertIn("구현 요청 — 미확인", self.report(row))
 
     def test_protected_without_detail_is_not_unprotected(self):
@@ -124,7 +125,7 @@ class AuditTest(unittest.TestCase):
         self.assertIn("HTTP 403", text)
 
     def test_goal_only_reviews_external_prs(self):
-        text = self.report("42 READY AUTO MERGE 1 DOCUMENTS")
+        text = self.report("42 READY AUTO MERGE 1 DOCUMENTS 0")
         self.assertIn("외부 PR 리뷰 — REVIEW", text)
         self.assertIn("목표만", text)
 
@@ -141,8 +142,31 @@ class AuditTest(unittest.TestCase):
         self.assertIn("규칙 세트와 함께", self.report())
 
     def test_halted_is_distinct_from_disabled(self):
-        self.assertIn("자동 병합 — 중단됨", self.report("42 READY AUTO HALTED 0 DOCUMENTS"))
+        self.assertIn("자동 병합 — 중단됨", self.report("42 READY AUTO OFF 0 DOCUMENTS 1"))
 
     def test_incomplete_list_never_returns_partial_count(self):
         with self.assertRaises(audit.Unknown):
             list(audit.pages(lambda _: [None] * 100, "/rules"))
+
+    def test_review_continues_after_merge_halt(self):
+        with sqlite3.connect(":memory:") as db, patch("subprocess.run") as run:
+            db.executescript("""
+                attach database ':memory:' as ade;
+                create table ade.github_repository(id, full_name, has_access);
+                create table ade.project(id, repository_id, state);
+                create table ade.project_issue_flow(project_id, mode);
+                create table ade.project_auto_merge(project_id, mode, goal_only, scope, halted_reason);
+                insert into ade.github_repository values(42, 'Owner/Repo', 1);
+                insert into ade.project values(7, 42, 'READY');
+                insert into ade.project_auto_merge values(7, 'REVIEW', 0, 'DOCUMENTS', 'PRIVATE');
+            """)
+            def query(args, **kwargs):
+                row = db.execute(args[-1]).fetchone()
+                return audit.subprocess.CompletedProcess(args, 0, stdout="\t".join(map(str, row)))
+
+            run.side_effect = query
+            text = self.report(audit.settings("owner/repo"))
+            self.assertIn("외부 PR 리뷰 — REVIEW · 켜짐", text)
+            self.assertIn("자동 병합 — 중단됨", text)
+            db.execute("update ade.project_auto_merge set halted_reason=null")
+            self.assertIn("자동 병합 — 꺼짐", self.report(audit.settings("owner/repo")))
