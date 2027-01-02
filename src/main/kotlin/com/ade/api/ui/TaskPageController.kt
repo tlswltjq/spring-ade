@@ -7,8 +7,11 @@ import com.ade.application.CancelTask
 import com.ade.application.DismissTask
 import com.ade.application.GetTask
 import com.ade.application.GetTaskBoard
+import com.ade.application.GetUnfinished
 import com.ade.application.RetryTask
 import com.ade.domain.GitHubSite
+import com.ade.domain.ProjectNotFoundException
+import org.springframework.beans.factory.ObjectProvider
 import com.ade.domain.TaskFilter
 import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
@@ -37,7 +40,19 @@ class TaskPageController(
     private val layoutInfo: LayoutInfo,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
+    // ade.mode=app에만 있다.
+    private val getUnfinished: ObjectProvider<GetUnfinished>,
 ) {
+    // 프로젝트에 속하지 않은 작업에는 보관 기록이 없다.
+    private fun hasUnfinished(viewer: Viewer?, id: TaskId): Boolean {
+        val get: GetUnfinished = getUnfinished.ifAvailable ?: return false
+        return try {
+            viewer != null && get.execute(viewer, id).isNotEmpty()
+        } catch (e: ProjectNotFoundException) {
+            false
+        }
+    }
+
     // page는 1부터 센다. 없는 저장소면 빈 목록이고, 없는 쪽이면 첫 쪽이다.
     @GetMapping("/ui/tasks")
     fun list(
@@ -70,6 +85,7 @@ class TaskPageController(
         if (back == null && error == null) ReturnLink.before(referer, host, id)?.let { return "redirect:${it.detailOf(id)}" }
         model.addAttribute("task", TaskDetailPage.of(getTask.execute(TaskId(id), viewer), gitHubSite, Times(clock), ReturnLink.of(back), layoutInfo.hasLogin))
         model.addAttribute("error", ErrorCode.entries.find { it.code == error }?.detail)
+        model.addAttribute("unfinishedHref", "/ui/tasks/$id/unfinished".takeIf { hasUnfinished(viewer, TaskId(id)) })
         return "ui/task"
     }
 

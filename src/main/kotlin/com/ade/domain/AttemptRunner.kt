@@ -30,6 +30,7 @@ class AttemptRunner(
     private val runMetrics: RunMetrics,
     private val activityRecorder: ActivityRecorder,
     private val outageWaiter: OutageWaiter,
+    private val unfinishedKeeper: UnfinishedKeeper,
     // ade.mode=app에만 있다.
     private val findingRecorder: ObjectProvider<FindingRecorder>,
     private val transactionTemplate: TransactionTemplate,
@@ -57,11 +58,15 @@ class AttemptRunner(
         }
         // DB를 기다린 시간은 실행한 시간이 아니다. 한도에 걸린 때를 늦게 적으면 이미 초기화된 자원을 한 시간 더 쉬게 한다(LastLimit).
         val finishedAt: Instant = Instant.now(clock)
+        // 실패를 저장하고 작업 공간을 지우기 전에 모은다.
+        val unfinished: CollectedChanges? = if (result.outcome == AgentOutcome.TIMED_OUT && !claimed.cancel.isReceived) unfinishedKeeper.collect(claimed.task) else null
         // agent의 결과는 아직 memory에만 있다. DB에 닿을 때까지 기다린다.
         outageWaiter.save(isSaved = { taskAttemptRepository.isEnded(claimed.attempt.id) }) {
             finish(claimed, assignment, result, finishedAt)
             val took: Duration = Duration.between(claimed.attempt.startedAt, finishedAt)
             runMetrics.finished(FinishedRun(RunKind.TASK, assignment.reservation.resource, result.outcome, took, result.usage))
+            // 작업의 결과를 이슈에 알릴 때 보관 결과도 적으므로 작업을 옮기기 전에 저장한다.
+            if (unfinished != null && !claimed.cancel.isReceived) unfinishedKeeper.save(claimed.task, claimed.attempt.id, unfinished, finishedAt)
             // 어느 쪽이든 취소를 받았으면 CANCELED가 된다.
             when {
                 dropped -> {

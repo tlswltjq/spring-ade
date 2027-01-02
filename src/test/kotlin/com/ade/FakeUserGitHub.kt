@@ -5,6 +5,7 @@ import com.ade.domain.InstallationStatus
 import com.ade.domain.UserGitHub
 import com.ade.domain.UserRepository
 import com.ade.domain.UserToken
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Primary
@@ -27,5 +28,8 @@ class FakeUserGitHub : UserGitHub {
         return installations
     }
 
-    override fun findRepositories(token: UserToken, installationId: Long): List<UserRepository>? = null
+    // 그 설치에서 보이는 저장소. 정하지 않은 설치는 볼 수 없다.
+    val repositories: MutableMap<Long, List<UserRepository>> = ConcurrentHashMap()
+
+    override fun findRepositories(token: UserToken, installationId: Long): List<UserRepository>? = repositories[installationId]
 }

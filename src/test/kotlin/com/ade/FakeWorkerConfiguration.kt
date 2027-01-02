@@ -14,6 +14,7 @@ import com.ade.domain.ChangedFile
 import com.ade.domain.CheckResult
 import com.ade.domain.CheckRun
 import com.ade.domain.CheckRunner
+import com.ade.domain.CollectedChanges
 import com.ade.domain.CiRuns
 import com.ade.domain.CiStatus
 import com.ade.domain.ComparedChanges
@@ -631,6 +632,7 @@ class FakeWorkspaceManager : WorkspaceManager {
 
     fun reset() {
         freeSpace = DataSize.ofGigabytes(100)
+        unfinished = CollectedChanges.None
         remaining.clear()
         startedFrom.clear()
         keptChanges.clear()
@@ -644,6 +646,12 @@ class FakeWorkspaceManager : WorkspaceManager {
         onDiscard = {}
         onRemake = {}
     }
+
+    // 시간이 초과된 작업 공간에서 모을 것.
+    @Volatile
+    var unfinished: CollectedChanges = CollectedChanges.None
+
+    override fun collectUnfinished(task: Task, maxBytes: Int): CollectedChanges = unfinished
 
     override fun push(task: Task, message: String, fix: TaskFix?): String? = PUSHED.takeIf { push.invoke() }?.also { messages += message }
 

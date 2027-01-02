@@ -4,6 +4,7 @@ import com.ade.storage.IssueAssignmentRepository
 import com.ade.storage.IssueRequestRepository
 import com.ade.storage.ReplyRepository
 import com.ade.storage.TaskAttemptRepository
+import com.ade.storage.UnfinishedChangeRepository
 import java.time.Clock
 import java.time.Instant
 import org.springframework.beans.factory.ObjectProvider
@@ -20,6 +21,7 @@ class IssueReporter(
     private val analysisReader: AnalysisReader,
     private val replyRepository: ReplyRepository,
     private val pullRequestWriter: PullRequestWriter,
+    private val unfinishedChangeRepository: UnfinishedChangeRepository,
     // worker를 끈 서버에는 없다.
     private val diskGuard: ObjectProvider<DiskGuard>,
     private val clock: Clock,
@@ -45,8 +47,11 @@ class IssueReporter(
     fun ended(task: Task) {
         val isAssigned: Boolean = issueAssignmentRepository.exists(task.id)
         if (!isAssigned && !issueRequestRepository.exists(task.id)) return
-        val response: String? = taskAttemptRepository.findAll(task.id).lastOrNull()?.finalResponse
-        append(task.repository, task.issueNumber, pullRequestWriter.taskReport(task, response, isShared = workOverlaps.findOpen(task).isNotEmpty(), isAssigned))
+        val last: AttemptRecord? = taskAttemptRepository.findAll(task.id).lastOrNull()
+        val report: String = pullRequestWriter.taskReport(task, last?.finalResponse, isShared = workOverlaps.findOpen(task).isNotEmpty(), isAssigned)
+        // 앞선 시도의 것은 그때 알렸다.
+        val unfinished: UnfinishedChange? = if (task.status == TaskStatus.FAILED) last?.let { unfinishedChangeRepository.find(it.id) } else null
+        append(task.repository, task.issueNumber, if (unfinished == null) report else "$report\n\n${pullRequestWriter.unfinishedReport(unfinished)}")
     }
 
     // created가 아니면 진행 중이던 분석의 결과를 기다리게 한 것이다.

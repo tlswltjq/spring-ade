@@ -1,5 +1,6 @@
 package com.ade.domain
 
+import java.time.temporal.ChronoUnit
 import org.springframework.stereotype.Component
 
 // PR의 제목과 본문을 쓴다. 본문은 저장된 시도에서 만들어, 서버를 다시 켠 뒤에도 같은 내용을 쓸 수 있다.
@@ -180,6 +181,23 @@ class PullRequestWriter {
         TaskStatus.CANCELED -> "작업을 취소했습니다. ${askAgain(isShared, isAssigned)}"
         TaskStatus.FAILED -> if (task.failureReason == RestorationSettler.UNKNOWN) forgotten(if (isAssigned) LABEL_AGAIN else "${if (isShared) "첫 줄이 `/ade 별도 작업`인" else "`/ade`로 시작하는"} 댓글을 새로 작성해 주세요.") else "작업을 완료하지 못했습니다. ${askAgain(isShared, isAssigned)}\n\n${fenced(task.failureReason ?: UNKNOWN)}"
         TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.ASKED, TaskStatus.PUSHED -> error("끝나지 않은 작업입니다: ${task.id.value}")
+    }
+
+    // 구현 시간이 초과된 작업의 보관 결과. 이슈는 누구나 볼 수 있어 코드, 파일의 경로, 로그는 적지 않는다.
+    fun unfinishedReport(change: UnfinishedChange): String {
+        val state: String = when (change.status) {
+            UnfinishedStatus.STORED -> "보관했습니다. 만료 시각: ${change.expiresAt?.truncatedTo(ChronoUnit.SECONDS)}"
+            UnfinishedStatus.NO_CHANGES -> "변경한 내용이 없어 보관하지 않았습니다."
+            UnfinishedStatus.REJECTED, UnfinishedStatus.FAILED -> "보관하지 못했습니다. ${change.reason.orEmpty()}"
+            UnfinishedStatus.EXPIRED -> "만료되어 삭제했습니다."
+            UnfinishedStatus.DELETED -> "삭제했습니다."
+        }
+        val next: String = if (change.status == UnfinishedStatus.STORED) {
+            "프로젝트 관리자가 만료 전에 ADE 화면 `/ui/tasks/${change.taskId.value}/unfinished`에서 patch를 내려받아 검토한 뒤, 테스트를 다시 실행해 주세요."
+        } else {
+            "이어받을 코드가 없어 작업을 다시 요청해야 합니다."
+        }
+        return "### 미완성 변경분\n\n- 작업: `${change.taskId.value}`\n- 시도: `${change.attemptId.value}`\n- 보관 상태: $state\n- 테스트 결과: 미확인\n- 다음 조치: $next"
     }
 
     private fun askAgain(isShared: Boolean, isAssigned: Boolean): String =

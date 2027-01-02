@@ -46,6 +46,8 @@
         </div>
       </section>
 
+      <p th:if="${unfinishedHref != null}"><a id="unfinished" th:href="${unfinishedHref}">미완성 변경분 보기</a></p>
+
       <th:block th:if="${task.noChange != null}"><th:block th:replace="~{ui/no-change :: panel(${task.noChange})}"></th:block></th:block>
 
       <section th:if="${task.retry != null}" aria-labelledby="retry-effect">
