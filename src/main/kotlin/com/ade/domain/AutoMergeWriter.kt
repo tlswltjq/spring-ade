@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnAppMode
 class AutoMergeWriter(
+    private val properties: com.ade.AdeProperties,
     private val autoMergeRepository: AutoMergeRepository,
     private val autoMergeLock: AutoMergeLock,
     private val projectRepository: ProjectRepository,
@@ -57,6 +58,7 @@ class AutoMergeWriter(
             val state: ProjectState = (projectRepository.lock(project.id) ?: throw ProjectNotFoundException()).state
             val current: AutoMergePolicy = autoMergeRepository.findPolicy(project.id)
             val next: AutoMergePolicy = change(current)
+            if (properties.reviewGates.any { it.project == project.id.value && it.mode == GateMode.ENFORCE } && next.modeOutsideGoal != ReviewMode.MERGE) reject("필수 리뷰를 적용한 프로젝트는 모든 PR의 병합까지 맡겨야 합니다.")
             // 멈춘 이유를 지우는 것처럼 맡기는 범위가 그대로인 것은 보관한 뒤에도 저장한다.
             val isWider: Boolean = next.mode > current.mode || next.modeOutsideGoal > current.modeOutsideGoal || next.scope > current.scope
             if (isWider && state == ProjectState.ARCHIVED) throw ProjectStateException(state)

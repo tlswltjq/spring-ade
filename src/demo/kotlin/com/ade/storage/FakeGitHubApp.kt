@@ -117,6 +117,10 @@ class FakeGitHubApp(
     }
 
     // App의 설정에서 그 권한을 빠뜨리고 만들었다.
+    fun grantChecks(installationId: Long) {
+        installations.getValue(installationId).permissions += "checks" to "write"
+    }
+
     fun withoutPermission(installationId: Long, name: String) {
         installations.getValue(installationId).let { it.permissions -= name }
     }

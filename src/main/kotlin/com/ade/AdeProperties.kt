@@ -41,7 +41,13 @@ class AdeProperties(
     val app: App = App(),
     // 프로젝트가 고를 수 있는 실행 환경. 이름과 내용이다. 자주 쓰는 언어는 적지 않아도 있다(BuiltInSetups). 준비 명령은 root로 실행하므로, 화면에서 적지 않고 여기에 적은 것 가운데서만 고른다.
     val setupProfiles: Map<String, SetupProfile> = emptyMap(),
+    val reviewGates: List<com.ade.domain.ReviewGate> = emptyList(),
 ) {
+    init {
+        require(reviewGates.distinctBy { it.project }.size == reviewGates.size) { "프로젝트마다 필수 리뷰 설정을 하나만 지정하세요." }
+        require(reviewGates.isEmpty() || (mode == AdeMode.APP && app.id != null)) { "필수 리뷰에는 GitHub App ID가 필요합니다." }
+    }
+
     // 나머지 ade.worker.* 는 WorkerScheduler와 ConditionalOnWorker가 직접 읽는다.
     class Worker(
         val maxInterruptions: Int = 3,

@@ -80,6 +80,7 @@ class SubmittedReview(
     val state: ReviewState,
     // 리뷰한 commit. 지워졌으면 없다.
     val commit: String?,
+    val id: Long? = null,
 )
 
 enum class ReviewState {

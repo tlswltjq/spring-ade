@@ -90,6 +90,19 @@ class HttpGitHubAppTest(
     }
 
     @Test
+    fun checksTokenOnlyRequestsChecks() {
+        val installation = gitHub.install("octo")
+        val repository = gitHub.addRepository(installation, "octo/first", hasGit = false).id
+        val failure = assertThrows(IllegalStateException::class.java) { app.issue(installation, repository, checks = true) }
+        assertTrue(failure.message.orEmpty().contains("Checks"))
+        app.issue(installation, repository)
+        gitHub.grantChecks(installation)
+        gitHub.withoutPermission(installation, "contents")
+        app.issue(installation, repository, checks = true)
+        assertThrows(RepositoryAccessLostException::class.java) { app.issue(installation, repository) }
+    }
+
+    @Test
     @DisplayName("token은 저장소 하나와 필요한 권한만 받고, 끝나는 때는 GitHub가 준 것을 따른다")
     fun issuesNarrowToken() {
         val installation: Long = gitHub.install("octo")

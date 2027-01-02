@@ -24,7 +24,7 @@ class InstallationToken(
 
 interface InstallationTokenIssuer {
     // 그 저장소만 쓸 수 있는 token을 새로 받는다. GitHub에 닿지 않으면 GitHubUnavailableException, 설치나 저장소를 쓸 수 없으면 RepositoryAccessLostException이다.
-    fun issue(installationId: Long, repositoryId: Long): InstallationToken
+    fun issue(installationId: Long, repositoryId: Long, checks: Boolean = false): InstallationToken
 }
 
 // 받은 token을 저장소마다 하나씩 memory에 둔다. 서버를 끄면 잊는다.
@@ -36,14 +36,14 @@ class InstallationTokens(
 ) {
     private val slots: MutableMap<Key, Slot> = ConcurrentHashMap()
 
-    fun get(installationId: Long, repositoryId: Long): String {
-        val slot: Slot = slots.computeIfAbsent(Key(installationId, repositoryId)) { Slot() }
+    fun get(installationId: Long, repositoryId: Long, checks: Boolean = false): String {
+        val slot: Slot = slots.computeIfAbsent(Key(installationId, repositoryId, checks)) { Slot() }
         slot.findFresh()?.let { return it }
         // 함께 물어도 한 번만 받는다. 나머지는 기다렸다가 같은 것을 쓴다. 서버가 멈추는 중이면 기다리지 않고 InterruptedException을 던진다.
         slot.lock.lockInterruptibly()
         try {
             slot.findFresh()?.let { return it }
-            return issuer.issue(installationId, repositoryId).also { slot.token.set(it) }.value
+            return issuer.issue(installationId, repositoryId, checks).also { slot.token.set(it) }.value
         } finally {
             slot.lock.unlock()
         }
@@ -55,7 +55,7 @@ class InstallationTokens(
         if (token?.value == value) slot.token.compareAndSet(token, null)
     }
 
-    private data class Key(val installationId: Long, val repositoryId: Long)
+    private data class Key(val installationId: Long, val repositoryId: Long, val checks: Boolean)
 
     private inner class Slot {
         val lock = ReentrantLock()

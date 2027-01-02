@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class MergeSender(
+    private val properties: com.ade.AdeProperties,
     private val autoMergeRepository: AutoMergeRepository,
     private val autoMergeLock: AutoMergeLock,
     private val pullRequestRepository: PullRequestRepository,
@@ -70,18 +71,22 @@ class MergeSender(
     }
 
     // isAllowed는 병합을 시키기 바로 전에 다시 읽은 규칙으로도 병합해도 되는지다. message는 병합 commit에 남길 말이다. approval은 사용자가 병합을 승인한 질문이다. 자동 병합이면 없다.
-    fun merge(candidate: MergeCandidate, message: String, approval: Inquiry? = null, isAllowed: (AutoMergePolicy) -> Boolean): MergeObstacle? = with(candidate) {
+    fun merge(candidate: MergeCandidate, message: String, approval: Inquiry? = null, verifyGate: (() -> Boolean)? = null, isAllowed: (AutoMergePolicy) -> Boolean): MergeObstacle? = with(candidate) {
         // 시킨 병합의 답이 오래 없다. 차례를 쥔 채 끝없이 되풀이하면 이 프로젝트의 다른 PR이 모두 기다린다. 넘긴 뒤에도 가끔 다시 본다.
         // 시키기 전에 본다. 시킨 뒤에 넘기면 그 병합이 됐을 때 서버가 한 것으로 적지 못한다.
         if (sentSince(this)?.isBefore(Instant.now(clock).minus(MERGE_GIVE_UP)) == true) return MergeObstacle.Hold("GitHub에 병합을 요청했지만 오랫동안 응답을 받지 못했습니다.")
         // GitHub는 병합할 때 commit만 견준다. 그사이 PR을 다른 branch로 돌렸으면 엉뚱한 곳에 병합된다.
         if (pullRequests.read(repository, number).let { it.baseBranch != now.baseBranch || it.headCommit != head }) return MergeObstacle.Wait(MOVED, first = true)
         autoMergeLock.locking {
+            val strict = properties.reviewGates.any { it.project == projectId.value && it.mode == GateMode.ENFORCE }
+            if (strict && verifyGate?.invoke() != true) return@locking MergeObstacle.Wait("최신 필수 검사를 확인해야 합니다.", first = false)
             // GitHub를 읽는 사이에 규칙을 바꾸거나 끄거나 프로젝트나 Goal을 멈췄을 수 있다. 작업, 프로젝트, Goal의 차례로 잠그고 다시 본다.
             val merging: Boolean = checkNotNull(
                 transactionTemplate.execute {
                     // 고치거나 리뷰하지 못했거나 취소한 뒤에도 사람이 지금의 코드를 병합하라고 할 수 있다. 밖에서 연 PR은 다시 시켜 통과했을 수도 있다.
-                    val isOpened: Boolean = taskRepository.lock(task.id)?.status?.let { it == TaskStatus.PR_OPENED || ((task.kind == TaskKind.REVIEW || approval != null) && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
+                    val locked = taskRepository.lock(task.id)
+                    if (strict && (locked?.fixNumber != task.fixNumber || locked.status != TaskStatus.PR_OPENED)) return@execute false
+                    val isOpened: Boolean = locked?.status?.let { it == TaskStatus.PR_OPENED || ((task.kind == TaskKind.REVIEW || approval != null) && (it == TaskStatus.CANCELED || it == TaskStatus.FAILED)) } == true
                     val isReady: Boolean = isOpened && projectGate.lockReady(repository) && (task.goalId == null || goalGate.lockStop(task.goalId) == null)
                     // 승인 요청이 대기 중인 채로 자동 병합할 때, 그사이 응답이 왔으면 병합하지 않고 다음에 그 응답을 먼저 처리한다.
                     val isUnanswered: Boolean = question?.isOpen != true || inquiryDesk.isStillOpen(question)

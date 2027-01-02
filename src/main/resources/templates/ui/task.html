@@ -15,6 +15,20 @@
 
   <p class="alert" role="alert" th:if="${error != null}"><span th:text="${error}">이유</span> <a id="close-alert" th:href="${task.href}">닫기</a></p>
 
+  <section th:if="${gate != null}" th:with="entry=${gate.entry}, record=${entry.record}">
+    <h2>병합 전 검사</h2>
+    <p th:text="|${record.context.settings.mode} · #${record.context.number} · ${record.context.head}|"></p>
+    <p th:text="|독립 리뷰 ${record.result.review} · 병합 정책 ${record.result.policy}|"></p>
+    <p th:text="${record.result.reason}"></p>
+    <p th:if="${!entry.published and !record.closed}" th:text="${entry.error ?: 'GitHub에 게시할 예정입니다.'}"></p>
+    <p th:if="${record.decision != null}" th:text="|${record.decision.approved ? '승인' : '철회'} · ${record.decision.at} · ${record.decision.reason}|"></p>
+    <form th:if="${gate.mayDecide}" method="post" th:action="@{/ui/tasks/{id}/policy(id=${task.id})}">
+      <input type="hidden" name="token" th:value="${entry.id}">
+      <label>결정 사유 <input name="reason" required maxlength="1000"></label>
+      <button name="approve" th:value="${record.decision == null or !record.decision.approved}"
+              th:text="${record.decision != null and record.decision.approved ? '승인 철회' : '이 커밋 병합 승인'}"></button>
+    </form>
+  </section>
   <div class="detail">
     <div class="lead">
       <section class="now" th:classappend="|tone-${task.now.tone}|" aria-labelledby="now">

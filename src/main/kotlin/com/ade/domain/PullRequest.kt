@@ -67,6 +67,8 @@ class PullRequestSnapshot(
     val author: String? = null,
     // 사람이 아니라 bot이 열었다. 이름만으로는 알 수 없다. "[bot]"으로 끝나지 않는 것도 있다(예: Copilot).
     val isByBot: Boolean = false,
+    val baseSha: String? = null,
+    val authorId: Long? = null,
 )
 
 // GitHub에 열려 있는 PR의 목록에서 읽은 것.
@@ -80,6 +82,8 @@ class OpenPullRequest(
     val isFromSameRepository: Boolean,
     val isDraft: Boolean,
     val openedAt: Instant,
+    val headSha: String? = null,
+    val baseSha: String? = null,
 )
 
 // 지금 병합할 수 있는지 GitHub가 본 것. 저장소의 보호 규칙까지 본다.

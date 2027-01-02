@@ -26,10 +26,10 @@ class InstallationTokensTest {
     private var failure: RuntimeException? = null
     private val tokens = InstallationTokens(
         object : InstallationTokenIssuer {
-            override fun issue(installationId: Long, repositoryId: Long): InstallationToken {
+            override fun issue(installationId: Long, repositoryId: Long, checks: Boolean): InstallationToken {
                 Thread.sleep(50)
                 failure?.let { throw it }
-                issued += "$installationId/$repositoryId"
+                issued += "$installationId/$repositoryId" + if (checks) "/checks" else ""
                 return InstallationToken("token-${issued.size}", now.plus(Duration.ofHours(1)))
             }
         },
@@ -49,6 +49,18 @@ class InstallationTokensTest {
         now = now.plus(Duration.ofMinutes(1))
         assertNotEquals(first, tokens.get(1, 10))
         assertEquals(listOf("1/10", "1/11", "1/10"), issued)
+    }
+
+    @Test
+    fun separatesChecksFromRepositoryAccess() {
+        val normal = tokens.get(1, 10)
+        val checks = tokens.get(1, 10, checks = true)
+        assertNotEquals(normal, checks)
+        assertEquals(checks, tokens.get(1, 10, checks = true))
+        tokens.discard(checks)
+        assertEquals(normal, tokens.get(1, 10))
+        assertNotEquals(checks, tokens.get(1, 10, checks = true))
+        assertEquals(listOf("1/10", "1/10/checks", "1/10/checks"), issued)
     }
 
     @Test

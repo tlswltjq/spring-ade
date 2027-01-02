@@ -11,6 +11,7 @@ import com.ade.FakeWorkspaceManager
 import com.ade.MySqlTestConfiguration
 import com.ade.TestLogin
 import com.ade.TestProjects
+import com.ade.domain.*
 import com.ade.domain.AgentJob
 import com.ade.domain.AgentOutcome
 import com.ade.domain.AgentResult
@@ -54,9 +55,10 @@ import org.springframework.jdbc.core.simple.JdbcClient
 
 // ADE의 작업이 열지 않은 PR을 알아채 판정하고 댓글로 다는 일. agent와 GitHub는 가짜다.
 @Tag("db")
-@Import(MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
-@SpringBootTest(properties = ["ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
+@Import(OutsidePullRequestTest.Checks::class, MySqlTestConfiguration::class, FakeWorkerConfiguration::class, TestProjects::class, TestLogin::class)
+@SpringBootTest(properties = ["ade.app.id=42", "ade.review-gates[0].project=prj_12345678901234567890123456789012", "ade.review-gates[0].mode=ENFORCE", "ade.review-gates[0].approver-id=7", "ade.review-gates[1].project=prj_22345678901234567890123456789012", "ade.review-gates[1].approver-id=7", "ade.mode=app", "ade.app.operator-id=7", "ade.worker.enabled=true", "ade.worker.initial-delay=1h", "ade.worker.outage-limit=2s"])
 class OutsidePullRequestTest(
+    @param:Autowired private val checks: Checks,
     @param:Autowired private val testProjects: TestProjects,
     @param:Autowired private val registerAgent: RegisterAgent,
     @param:Autowired private val chooseReviewMode: ChooseReviewMode,
@@ -81,6 +83,121 @@ class OutsidePullRequestTest(
     @param:Autowired private val comments: FakePullRequestComments,
     @param:Autowired private val jdbcClient: JdbcClient,
 ) {
+    @org.springframework.context.annotation.Primary
+    class Checks : GateChecks {
+        var valid = false
+        var sharedHead = false
+        var dismissed = emptyMap<Long, GateDismissal>()
+        var published: GateEntry? = null
+        override fun ci(repo: RepositoryRef, context: GateContext) = GateCi("1/1", true, true)
+        override fun dismissals(repo: RepositoryRef, number: Int) = dismissed
+        override fun shared(repo: RepositoryRef, context: GateContext) = sharedHead
+        override fun protectedByRules(repo: RepositoryRef, context: GateContext) = valid
+        override fun publish(repo: RepositoryRef, entry: GateEntry) { published = entry }
+        override fun confirmed(repo: RepositoryRef, entry: GateEntry) = published?.id == entry.id
+    }
+
+    @Test
+    @DisplayName("필수 검사로 막혀도 리뷰하고 규칙이 없거나 새 커밋이 오면 병합하지 않는다")
+    fun enforcesReview() {
+        val project = testProjects.create(viewer, id = ProjectId("prj_12345678901234567890123456789012"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(mode = ReviewMode.MERGE, reviewer = REVIEWER))
+        pullRequests.listed += listed(14, isFromSameRepository = false)
+        track()
+        assertEquals(GateStatus.ACTION_REQUIRED, checks.published?.record?.result?.policy)
+        assertTrue(rows("select id from task").isEmpty())
+        pullRequests.listed = emptyList()
+        pullRequests.listed += listed(12, isDraft = true)
+        track()
+        assertEquals(GateStatus.QUEUED, checks.published?.record?.result?.review)
+        assertTrue(rows("select id from task").isEmpty())
+        pullRequests.listed = emptyList()
+        pullRequests.changes = { listOf(ChangedFile("docs/guide.md", null, false, 1, "+text")) }
+        answer("문서입니다.\nGRADE: T1\nVERDICT: MERGE")
+        open(12)
+        blocked = true
+        checks.published = null
+        checks.sharedHead = true
+        track(2)
+        assertNull(checks.published)
+        assertTrue(pullRequests.merged.isEmpty())
+        checks.sharedHead = false
+        val task = review()
+        track()
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(GateStatus.ACTION_REQUIRED, checks.published?.record?.result?.policy)
+        assertTrue(pullRequests.merged.isEmpty())
+        checks.valid = true
+        track()
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        sendReplies.execute()
+        track()
+        assertTrue(checkNotNull(checks.published).record.result.allowed)
+        assertTrue(pullRequests.merged.isEmpty())
+        say(12, remark("octo", "OWNER", "문서의 범위를 다시 확인해 주세요.", id = 7))
+        track()
+        assertTrue(checkNotNull(checks.published).record.result.needsApproval)
+        say(12, remark("octo", "OWNER", "/ade 다시 검토해 주세요", id = 7))
+        track(3)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW -"), fixes(task))
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        runNextTask.execute()
+        track()
+        sendReplies.execute()
+        track(3)
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue(checkNotNull(checks.published).record.result.allowed)
+        val at = Instant.now()
+        fun verdict(state: ReviewState) = Remark("review-21", IssueAuthor("octo", "OWNER", 7), "", at,
+            review = SubmittedReview(state, commit(12, 1), 21))
+        val approved = verdict(ReviewState.APPROVED)
+        say(12, approved)
+        track()
+        assertEquals(21L, checks.published?.record?.githubReviews?.single()?.reviewId)
+        push(12, 2)
+        track()
+        comments.remarks.remove(approved)
+        checks.dismissed = mapOf(21L to GateDismissal(17, "owner", "approved", "철회합니다.", Instant.now()))
+        say(12, verdict(ReviewState.DISMISSED))
+        track()
+        val audit = checkNotNull(checks.published).record.githubReviews.single()
+        assertEquals(commit(12, 1), audit.commit)
+        assertEquals(17L, audit.dismissal?.actor)
+        assertNull(checks.published?.record?.approval)
+        blocked = false
+        track()
+        assertFalse(checkNotNull(checks.published).record.result.allowed)
+        assertTrue(pullRequests.merged.isEmpty())
+        runNextTask.execute()
+        track()
+        assertTrue(pullRequests.merged.isEmpty())
+        sendReplies.execute()
+        track()
+        assertEquals(1, pullRequests.merged.size)
+    }
+
+    @Test
+    @DisplayName("관찰을 시작하기 전에 마친 리뷰는 새 검사를 통과시키지 않고 재검토가 필요하다고 알린다")
+    fun observesExistingReview() {
+        val project = testProjects.create(viewer, id = ProjectId("prj_22345678901234567890123456789012"))
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(mode = ReviewMode.REVIEW, reviewer = REVIEWER))
+        open(12)
+        val task = review()
+        track()
+        // 관찰 설정을 처음 켠 상태로 돌아간다. 앞서 끝난 리뷰 기록은 남아 있다.
+        jdbcClient.sql("delete from review_gate").update()
+        checks.published = null
+        track(2)
+        val result = checkNotNull(checks.published).record.result
+        assertEquals(GateStatus.ACTION_REQUIRED, result.review)
+        assertFalse(result.allowed)
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        assertTrue(pullRequests.merged.isEmpty())
+    }
+
+    private var blocked = false
+
+
     private val viewer: Viewer = testProjects.viewer()
 
     // GitHub에 있는 PR의 지금 모습.
@@ -106,6 +223,10 @@ class OutsidePullRequestTest(
 
     @BeforeEach
     fun clean() {
+        checks.valid = false
+        checks.sharedHead = false
+        checks.dismissed = emptyMap()
+        checks.published = null
         listOf("auto_merge", "project_auto_merge", "task_attempt_check", "task_attempt_usage", "task_attempt_quota", "task_attempt", "issue_request", "issue_watch", "reply", "pull_request", "task_fix", "task_prior", "task")
             .forEach { jdbcClient.sql("delete from $it").update() }
         jdbcClient.sql("update project set state = 'ARCHIVED'").update()
@@ -121,8 +242,8 @@ class OutsidePullRequestTest(
         pullRequests.read = { number ->
             with(pulls.getValue(number)) {
                 PullRequestSnapshot(
-                    state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted, isDraft, baseBranch, Mergeability.READY,
-                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author, isByBot,
+                    state, head, FakePullRequests.OPENED_AT, endedAt = updatedAt.takeIf { state != PullRequestState.OPEN }, updatedAt, conflicted, isDraft, baseBranch, if (blocked) Mergeability.BLOCKED else Mergeability.READY,
+                    mergeCommit = FakePullRequests.MERGE_COMMIT.takeIf { state == PullRequestState.MERGED }, title = "로그인 고치기", body, author, isByBot, baseSha = FakePullRequests.BASE,
                 )
             }
         }
@@ -854,7 +975,7 @@ class OutsidePullRequestTest(
     }
 
     private fun listed(number: Int, headBranch: String = "fix/login", isFromSameRepository: Boolean = true, isDraft: Boolean = false) =
-        OpenPullRequest(number, "https://github.com/octo/sample/pull/$number", "로그인 고치기", headBranch, isFromSameRepository, isDraft, FakePullRequests.OPENED_AT)
+        OpenPullRequest(number, "https://github.com/octo/sample/pull/$number", "로그인 고치기", headBranch, isFromSameRepository, isDraft, FakePullRequests.OPENED_AT, commit(number, 1), "base")
 
     // 알아채고 CI를 읽은 다음 리뷰까지 한다. 처음 본 PR은 붙이고, CI를 읽고, 시작하는 데 한 번씩 든다.
     private fun review(): TaskId {

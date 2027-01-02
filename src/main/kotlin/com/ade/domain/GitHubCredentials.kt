@@ -19,6 +19,8 @@ interface GitHubCredentialProvider {
     // GitHub에 닿지 않아 받지 못했으면 GitHubUnavailableException이다. 저장소를 쓸 수 없게 됐으면 IllegalStateException이다.
     fun access(repository: RepositoryRef): GitHubAccess
 
+    fun checksAccess(repository: RepositoryRef): GitHubAccess = access(repository)
+
     // GitHub가 그 token을 거절했다. 다음에 access를 부르면 새것을 줄 수 있으면 true다.
     fun discard(repository: RepositoryRef, token: String): Boolean
 }

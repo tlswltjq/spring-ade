@@ -58,7 +58,7 @@ class HttpPullRequests(
         gitHubApi.open(repository).rest.getAll("/pulls?state=open&base={base}", object : ParameterizedTypeReference<List<ListedPullRequestJson>>() {}, baseBranch)
     }.map {
         // fork를 지웠으면 head의 저장소가 없다.
-        OpenPullRequest(it.number, it.htmlUrl, it.title, it.head.ref, isFromSameRepository = it.head.repo != null && it.head.repo.id == it.base.repo?.id, it.draft ?: false, it.createdAt)
+        OpenPullRequest(it.number, it.htmlUrl, it.title, it.head.ref, isFromSameRepository = it.head.repo != null && it.head.repo.id == it.base.repo?.id, it.draft ?: false, it.createdAt, it.head.sha, it.base.sha)
     }
 
     override fun read(repository: RepositoryRef, number: Int): PullRequestSnapshot {
@@ -88,6 +88,8 @@ class HttpPullRequests(
             body = found.body.orEmpty(),
             author = found.user?.login,
             isByBot = found.user?.type == "Bot",
+            baseSha = found.base?.sha,
+            authorId = found.user?.id,
         )
     }
 
@@ -210,11 +212,11 @@ class HttpPullRequests(
         @param:JsonProperty("created_at") val createdAt: Instant,
     )
 
-    private class BranchJson(val ref: String, val repo: RepositoryJson?)
+    private class BranchJson(val ref: String, val repo: RepositoryJson?, val sha: String? = null)
 
     private class RepositoryJson(val id: Long)
 
-    private class UserJson(val login: String, val type: String?)
+    private class UserJson(val login: String, val type: String?, val id: Long? = null)
 
     private class FileJson(
         val filename: String,

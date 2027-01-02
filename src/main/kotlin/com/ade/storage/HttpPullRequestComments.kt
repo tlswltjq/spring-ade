@@ -41,7 +41,7 @@ class HttpPullRequestComments(
     }
 
     private fun toRemark(json: ReviewJson) =
-        Remark(json.htmlUrl, author(json.user, json.authorAssociation), json.body.orEmpty(), checkNotNull(json.submittedAt), review = SubmittedReview(stateOf(json.state), json.commitId))
+        Remark(json.htmlUrl, author(json.user, json.authorAssociation), json.body.orEmpty(), checkNotNull(json.submittedAt), review = SubmittedReview(stateOf(json.state), json.commitId, json.id))
 
     // 모르는 상태는 결정으로 보지 않는다.
     private fun stateOf(state: String): ReviewState = ReviewState.entries.find { it.name == state } ?: ReviewState.COMMENTED

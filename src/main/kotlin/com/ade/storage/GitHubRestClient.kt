@@ -43,25 +43,32 @@ class GitHubApi(
     // 계정처럼 저장소에 속하지 않는 정보를 그 저장소의 token으로 읽는다. 경로는 API 주소 뒤부터 적는다. 예: "/users/octo"
     fun openSite(repository: RepositoryRef): RestClient = client(repository, endpoint.apiUrl)
 
-    private fun client(repository: RepositoryRef, url: String): RestClient = RestClient.builder()
+    fun checks(repository: RepositoryRef): RestClient {
+        val name = credentials.checksAccess(repository).name
+        return client(repository, "${endpoint.apiUrl}/repos/$name", checks = true)
+    }
+
+    private fun client(repository: RepositoryRef, url: String, checks: Boolean = false): RestClient = RestClient.builder()
         .baseUrl(url)
         .requestFactory(requestFactory)
-        .requestInterceptor(Authorization(repository))
+        .requestInterceptor(Authorization(repository, checks))
         .defaultHeader(HttpHeaders.ACCEPT, "application/vnd.github+json")
         .defaultHeader("X-GitHub-Api-Version", "2022-11-28")
         .build()
 
     // token은 여러 쪽을 읽는 사이에도 바뀔 수 있어 요청마다 넣는다.
-    private inner class Authorization(private val repository: RepositoryRef) : ClientHttpRequestInterceptor {
+    private inner class Authorization(private val repository: RepositoryRef, private val checks: Boolean) : ClientHttpRequestInterceptor {
+        private fun currentToken(): String = if (checks) credentials.checksAccess(repository).token else credentials.access(repository).token
+
         override fun intercept(request: HttpRequest, body: ByteArray, execution: ClientHttpRequestExecution): ClientHttpResponse {
-            val token: String = credentials.access(repository).token
+            val token: String = currentToken()
             request.headers.setBearerAuth(token)
             val response: ClientHttpResponse = execution.execute(request, body)
             if (response.statusCode.value() != 401 || !credentials.discard(repository, token)) return response
             response.close()
             // 쓰는 요청은 여기서 다시 보내지 않는다. GitHub에 닿지 못한 것처럼 알리면, 부르는 쪽이 이미 되었는지 찾아본 뒤에 다시 한다.
             if (request.method != HttpMethod.GET) throw IOException("GitHub가 token을 거절했다. 새 token으로 다시 해야 한다.")
-            request.headers.setBearerAuth(credentials.access(repository).token)
+            request.headers.setBearerAuth(currentToken())
             return execution.execute(request, body)
         }
     }

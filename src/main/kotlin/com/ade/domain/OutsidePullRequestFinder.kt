@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 @ConditionalOnWorker
 class OutsidePullRequestFinder(
+    private val coordinator: GateCoordinator,
     private val projectCatalog: ProjectCatalog,
     private val autoMergeRepository: AutoMergeRepository,
     private val pullRequests: PullRequests,
@@ -40,9 +41,9 @@ class OutsidePullRequestFinder(
     }
 
     private fun find(repository: TargetRepository) {
-        val opened: List<OpenPullRequest> = pullRequests.findOpen(repository.ref, repository.baseBranch).filter { mayReview(it) }
+        val (opened, skipped) = pullRequests.findOpen(repository.ref, repository.baseBranch).partition { mayReview(it) }
         issueTitles.remember(repository.ref, opened.associate { it.number to it.title })
-        val known: Map<Int, PullRequest> = pullRequestRepository.findAll(repository.ref, opened.map { it.number }).associateBy { it.number }
+        val known: Map<Int, PullRequest> = pullRequestRepository.findAll(repository.ref, (opened + skipped).map { it.number }).associateBy { it.number }
         opened.forEach {
             val recorded: PullRequest? = known[it.number]
             when {
@@ -51,6 +52,7 @@ class OutsidePullRequestFinder(
                 recorded.state == PullRequestState.CLOSED -> pullRequestTracker.refresh(recorded.taskId)
             }
         }
+        skipped.filter { it.number !in known }.forEach { coordinator.explainSkipped(repository, it) }
     }
 
     // fork에서 보낸 것은 누구나 열 수 있어 맡지 않는다. 초안은 준비가 끝나면 본다. ADE가 연 것과 되돌리는 것(MergeWatcher)은 저마다의 길이 있다.
