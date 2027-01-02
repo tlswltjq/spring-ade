@@ -27,14 +27,16 @@ class ProjectWorkRepository(
     private val jdbcClient: JdbcClient,
 ) {
     // 각 원본에서 조회할 프로젝트를 먼저 제한한다. 현재 회차만 연결해 리뷰와 상위 작업을 한 번만 센다.
+    // 대기 중인 분류는 TriageClaimer가 꺼낼 것만 센다. 이슈 자동 처리를 껐거나(since가 null) 켜기 전에 접수한 것은 실행하지 않는다.
     fun readQueue(ids: List<ProjectId>, page: Int): WorkQueue {
         if (ids.isEmpty()) return WorkQueue(emptyList(), page, 0, 0)
         val rows = jdbcClient.sql(
             """
             with work_items as (
-              select id, project_id, issue_number, 'TRIAGE' as kind, null as pr_number,
-                     status = 'RUNNING' as running, created_at, next_attempt_at
-              from issue_triage where project_id in (:ids) and status in ('WAITING', 'RUNNING')
+              select t.id, t.project_id, t.issue_number, 'TRIAGE' as kind, null as pr_number,
+                     t.status = 'RUNNING' as running, t.created_at, t.next_attempt_at
+              from issue_triage t left join project_issue_flow flow on flow.project_id = t.project_id
+              where t.project_id in (:ids) and (t.status = 'RUNNING' or (t.status = 'WAITING' and t.created_at >= flow.since))
               union all
               select id, project_id, issue_number, 'ANALYSIS', null, status = 'RUNNING', created_at, null
               from analysis where project_id in (:ids) and status in ('QUEUED', 'RUNNING')
@@ -56,7 +58,7 @@ class ProjectWorkRepository(
                 val entry = QueueEntry(
                     row.getString("id"), ProjectId(row.getString("project_id")), row.getString("full_name"),
                     QueueKind.valueOf(row.getString("kind")), row.getInt("issue_number"), row.getInt("pr_number").takeIf { it > 0 },
-                    row.getBoolean("running"), row.getTimestamp("created_at").toInstant(), row.getTimestamp("next_attempt_at")?.toInstant(),
+                    row.getBoolean("running"), checkNotNull(row.instant("created_at")), row.instant("next_attempt_at"),
                 )
                 Triple(entry, row.getLong("running_count"), row.getLong("total"))
             }.list()

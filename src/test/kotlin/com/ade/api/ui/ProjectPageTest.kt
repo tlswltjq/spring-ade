@@ -25,6 +25,7 @@ import com.ade.domain.ProjectRevision
 import com.ade.domain.ProjectSettings
 import com.ade.domain.ProjectState
 import com.ade.domain.ProjectVerification
+import com.ade.domain.QueueEntry
 import com.ade.domain.RecheckId
 import com.ade.domain.RepositoryCandidate
 import com.ade.domain.RepositoryNotRegistrableException
@@ -38,6 +39,7 @@ import com.ade.domain.Viewer
 import com.ade.domain.WorkObstacle
 import com.ade.domain.WorkReadinessReader
 import com.ade.storage.ProjectAuditRepository
+import com.ade.storage.ProjectWorkRepository
 import com.ade.testAgent
 import com.ade.testAnalyst
 import com.ade.testCodex
@@ -48,6 +50,7 @@ import java.net.URI
 import java.net.http.HttpRequest
 import java.time.Duration
 import java.time.Instant
+import java.util.TimeZone
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -62,6 +65,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.testcontainers.mysql.MySQLContainer
 
 // 프로젝트의 화면. 등록과 확인, GitHub는 대신하는 것(FakeProjectScreens)을 부른다. form은 화면에 있는 칸만 모아 보낸다.
 @Tag("db")
@@ -76,6 +81,7 @@ class ProjectPageTest(
     @param:Autowired private val projectMover: ProjectMover,
     @param:Autowired private val auditRepository: ProjectAuditRepository,
     @param:Autowired private val jdbcClient: JdbcClient,
+    @param:Autowired private val mysql: MySQLContainer,
 ) {
     private val client = PageClient(port)
     private lateinit var viewer: Viewer
@@ -83,7 +89,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("issue_triage", "submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "filed_issue", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_triage", "project_issue_flow", "submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "filed_issue", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -112,6 +118,7 @@ class ProjectPageTest(
         jdbcClient.sql("update task set fix_number = 1 where id = ?").param(task).update()
         jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at) values (?, 1, 'MERGE_REVIEW', 'c1', 'reviewer', now(6))").param(task).update()
         jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at) values ('ana_queue', 'octo/shop', ?, 3, 'analyst', 'RUNNING', now(6))").param(shop.id.value).update()
+        flow(blog, "TRIAGE", since = "utc_timestamp(6) - interval 1 hour")
         jdbcClient.sql("insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, created_at, next_attempt_at) values ('tri_queue', ?, 'octo/blog', 4, 'owner', true, 'WAITING', now(6), now(6) + interval 1 day)").param(blog.id.value).update()
 
         val page = client.get(path)
@@ -134,6 +141,50 @@ class ProjectPageTest(
         assertTrue("대기 중 31건" in second.text, second.text)
         assertEquals(1, Regex("구현 · 이슈").findAll(second.text).count())
         assertTrue("page=2" in client.get("$path?page=3").html)
+    }
+
+    @Test
+    @DisplayName("이슈 자동 처리를 꺼서 실행되지 않을 분류는 대기열에 넣지 않는다. 이미 실행 중인 분류는 보여 준다")
+    fun hidesTriageThatWillNotRun() {
+        val off = projects.create(viewer, name = "octo/off")
+        val never = projects.create(viewer, name = "octo/never")
+        val on = projects.create(viewer, name = "octo/on")
+        // 껐을 때 실행 중이던 분류가 실패해 다시 대기 상태가 됐다. 다시 켤 때까지 아무도 꺼내지 않는다.
+        flow(off, "OFF", since = null)
+        triage("tri_off", off, 11, "WAITING")
+        triage("tri_running", off, 12, "RUNNING")
+        // 설정을 저장한 적이 없는 프로젝트다.
+        triage("tri_never", never, 13, "WAITING")
+        // 켜기 전에 접수한 것은 분류하지 않는다.
+        flow(on, "TRIAGE", since = "utc_timestamp(6) - interval 1 hour")
+        triage("tri_before", on, 14, "WAITING", createdAt = "utc_timestamp(6) - interval 2 hour")
+        triage("tri_due", on, 15, "WAITING")
+
+        val page = client.get("/ui/projects/queue")
+        assertTrue("실행 중 1건" in page.text && "대기 중 1건" in page.text, page.text)
+        assertTrue("분류 · 이슈 #12" in page.text && "분류 · 이슈 #15" in page.text, page.text)
+        listOf(11, 13, 14).forEach { assertFalse("분류 · 이슈 #$it" in page.text, page.text) }
+    }
+
+    @Test
+    @DisplayName("대기열의 접수 시각과 재시도 시각은 서버의 시간대나 DB 연결 설정과 관계없이 저장한 UTC 그대로 읽는다")
+    fun readsQueueTimesAsStored() {
+        val blog = projects.create(viewer)
+        flow(blog, "TRIAGE", since = "'2027-01-01 00:00:00'")
+        jdbcClient.sql("insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, created_at, next_attempt_at) values ('tri_zone', ?, 'octo/blog', 4, 'owner', true, 'WAITING', '2027-01-02 01:00:00', '2027-01-02 02:30:00')")
+            .param(blog.id.value).update()
+        val zone: TimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Seoul"))
+        try {
+            // MySQL driver는 연결을 만들 때 JVM의 시간대를 기억한다. 한국 시간대의 서버처럼 새 연결로 읽는다.
+            // application.yml의 connectionTimeZone을 주지 않은 연결이다. driver가 datetime을 JVM의 시간대로 풀이해도 읽은 값이 같아야 한다.
+            val connection = JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, mysql.username, mysql.password))
+            val entry: QueueEntry = ProjectWorkRepository(connection).readQueue(listOf(blog.id), 0).entries.single()
+            assertEquals(Instant.parse("2027-01-02T01:00:00Z"), entry.created)
+            assertEquals(Instant.parse("2027-01-02T02:30:00Z"), entry.retry)
+        } finally {
+            TimeZone.setDefault(zone)
+        }
     }
 
     @Test
@@ -1744,6 +1795,17 @@ class ProjectPageTest(
         ProjectVerification(VerificationId("ver_1"), revision.id, status, "a".repeat(40), "sha256:1", reason, Instant.now(), Instant.now(), Instant.now().takeIf { status.isEnded }, activateBy)
 
     private fun isFolded(page: Page, id: String): Boolean = " open" !in checkNotNull(Regex("<details id=\"$id\"[^>]*>").find(page.html)).value
+
+    // 이슈 자동 처리의 설정. since는 SQL 식이고, 끈 것이면 null이다.
+    private fun flow(project: Project, mode: String, since: String?) {
+        jdbcClient.sql("insert into project_issue_flow (project_id, mode, since, updated_at) values (?, ?, ${since ?: "null"}, utc_timestamp(6))").params(project.id.value, mode).update()
+    }
+
+    // 접수한 분류 하나. createdAt은 SQL 식이다.
+    private fun triage(id: String, project: Project, issue: Int, status: String, createdAt: String = "utc_timestamp(6)") {
+        jdbcClient.sql("insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, created_at) values (?, ?, ?, ?, 'owner', true, ?, $createdAt)")
+            .params(id, project.id.value, project.repository.name, issue, status).update()
+    }
 
     private fun pullRequest(taskId: String, number: Int, state: String) {
         jdbcClient.sql("update task set pr_url = concat('https://github.com/', repo, '/pull/', :number) where id = :id").param("number", number).param("id", taskId).update()
