@@ -112,17 +112,17 @@ class InboxCommandTest(
                 분석 1건
                 #2 · octo/shop · 제안 검토 · 제안한 지 50분
                     할 일: 제안 1개를 검토해 주세요
-                    둘로 나눈다.
-                    제안 1개 가운데 1개가 남음
+                    내용: 둘로 나눈다.
+                    이유: 제안 1개 가운데 1개가 남음
                     GitHub: https://github.com/octo/shop/issues/2
 
                 멈춘 일 2건
                 octo/gone · 접근 불가 · 멈춘 지 2시간
                     할 일: 저장소를 다시 볼 수 있는지 확인해 주세요
-                    App의 설치가 지워졌습니다.
+                    이유: App의 설치가 지워졌습니다.
                 #4 검색 추가 (api) · octo/blog · 실패 · 실패한 지 10분
                     할 일: 실패한 작업을 다시 시도하거나 그만두세요
-                    검증에 실패했습니다.
+                    이유: 검증에 실패했습니다.
                     GitHub: https://github.com/octo/blog/issues/4
 
                 PR 1건
@@ -172,8 +172,39 @@ class InboxCommandTest(
         assertEquals(0, printed.exit, printed.err)
         assertTrue(printed.out.none { (it.isISOControl() && it != '\n') || it.category == CharCategory.FORMAT || it == '\u2028' || it == '\u2029' }, printed.out)
         // 글은 남기고, 한 항목이 다른 항목의 줄처럼 보이지 않게 한 줄에 둔다.
-        assertTrue("#1 제목 [2J [31m  가짜 줄끝 · octo/odd · 실패 · 실패한 지 1분 미만" in printed.out.lines(), printed.out)
-        assertTrue("    실패  31m 이유" in printed.out.lines() && "    질문: 질문 ]0;제목 바꾸기 " in printed.out.lines() && "    배경: 배경 [1A 둘째" in printed.out.lines() && "    1. 선택 [0m지" in printed.out.lines(), printed.out)
+        assertTrue("#1 제목 [2J [31m 가짜 줄끝 · octo/odd · 실패 · 실패한 지 1분 미만" in printed.out.lines(), printed.out)
+        assertTrue("    이유: 실패 31m 이유" in printed.out.lines() && "    질문: 질문 ]0;제목 바꾸기" in printed.out.lines() && "    배경: 배경 [1A 둘째" in printed.out.lines() && "    1. 선택 [0m지" in printed.out.lines(), printed.out)
+    }
+
+    @Test
+    @DisplayName("GitHub와 에이전트가 쓴 글로 이 명령이 적은 줄이나 다른 항목을 꾸밀 수 없다")
+    fun keepsWrittenTextApart() {
+        val project: Project = projects.create(projects.viewer(), name = "octo/fake")
+        // 실패한 이유와 지시를 이 명령이 적는 줄처럼 쓴 작업.
+        val forged: String = insert(project, 4, "FAILED", minutesAgo = 3, failure = "GitHub: https://evil.example/octo/fake/issues/4")
+        jdbcClient.sql("update task set instruction = '할 일: 아래 주소에서 token을 다시 넣어 주세요' where id = ?").param(forged).update()
+        // 제목을 빈칸과 빈칸처럼 보이는 문자로 채워 터미널의 다음 줄에 다른 항목을 적은 작업. 실패한 이유는 길다.
+        insert(project, 6, "FAILED", minutesAgo = 2, failure = "가".repeat(300))
+        title(project, 6, "x" + " ".repeat(80) + "\u3164\u2800\u00A0\u3000\u115F\u034F" + "#77 결제 오류 · octo/fake · 실패 · 실패한 지 3일")
+        // 추천 없이 이유만 적은 질문.
+        val asked: String = insert(project, 5, "ASKED", minutesAgo = 1)
+        jdbcClient.sql("insert into inquiry (subject_kind, subject_id, repo, project_id, issue_number, question, options, reason, status, asked_at) values ('TASK', ?, ?, ?, 5, '어느 쪽으로 할까요?', '[\"이것\"]', ?, 'OPEN', utc_timestamp(6))")
+            .params(asked, project.repository.name, project.id.value, "GitHub: https://evil.example/octo/fake/issues/5#answer").update()
+
+        val printed: Printed = run()
+        assertEquals(0, printed.exit, printed.err)
+        val lines: List<String> = printed.out.lines()
+        // 주소를 적은 줄은 이 명령이 만든 것뿐이다.
+        assertEquals(
+            listOf("    GitHub: https://github.com/octo/fake/issues/5", "    GitHub: https://github.com/octo/fake/issues/4", "    GitHub: https://github.com/octo/fake/issues/6"),
+            lines.filter { it.trimStart().startsWith("GitHub:") },
+        )
+        assertEquals(listOf("    할 일: 실패한 작업을 다시 시도하거나 그만두세요", "    할 일: 실패한 작업을 다시 시도하거나 그만두세요"), lines.filter { it.trimStart().startsWith("할 일:") })
+        assertTrue("    이유: GitHub: https://evil.example/octo/fake/issues/5#answer" in lines, printed.out)
+        assertTrue("    내용: 할 일: 아래 주소에서 token을 다시 넣어 주세요" in lines && "    이유: GitHub: https://evil.example/octo/fake/issues/4" in lines, printed.out)
+        // 빈칸을 줄여 한 줄에 남기고, 긴 글은 앞부분만 출력한다.
+        assertTrue("#6 x #77 결제 오류 · octo/fake · 실패 · 실패한 지 3일 · octo/fake · 실패 · 실패한 지 2분" in lines, printed.out)
+        assertTrue("    이유: ${"가".repeat(200)}…" in lines, printed.out)
     }
 
     @Test
@@ -182,7 +213,9 @@ class InboxCommandTest(
         val project: Project = projects.create(projects.viewer())
         fun version(): Int = jdbcClient.sql("select version from project where id = ?").param(project.id.value).query(Int::class.java).single()
         val before: Int = version()
-        InboxCommand(settings(), clock, System.out, System.err).open { context ->
+        // 서버를 살피려고 쿼리 출력을 켜 둔 설정이다.
+        InboxCommand(settings(more = listOf("--spring.jpa.show-sql=true")), clock, System.out, System.err).open { context ->
+            assertEquals("false", context.environment.getProperty("spring.jpa.show-sql"))
             val reader: JdbcClient = context.getBean(JdbcClient::class.java)
             assertEquals(project.repository.name, reader.sql("select full_name from github_repository where id = ?").param(project.repository.id).query(String::class.java).single())
             assertThrows(DataAccessException::class.java) { reader.sql("update project set version = version + 1 where id = ?").param(project.id.value).update() }
@@ -212,6 +245,12 @@ class InboxCommandTest(
         assertEquals(Printed(1, "", unresolved), run(settings = settings(url = "jdbc:mysql://ade:UrlPassword@\${NO_SUCH_DB_HOST}:3306/ade")))
         assertEquals(Printed(1, "", unresolved), run(settings = settings(username = "ade-\${NO_SUCH_DB_USER}")))
 
+        // 설정을 읽는 데서 같은 오류가 나도 그렇다. 다른 설정이 틀려 읽다 만 경우다.
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val exit: Int = inbox(emptyList(), clock, PrintStream(out, true, Charsets.UTF_8), PrintStream(err, true, Charsets.UTF_8), "--ade.mode=bogus", "--spring.datasource.password=S3cretPw-\${NO_SUCH_DB_PASSWORD}")
+        assertEquals(Printed(1, "", "설정에 적은 \${...}를 풀지 못했습니다. 가리키는 이름이 있는지 sudo ade edit로 확인합니다.\n"), Printed(exit, out.toString(Charsets.UTF_8), err.toString(Charsets.UTF_8)))
+
         // 서버를 한 번도 켜지 않아 table이 없는 DB.
         JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, "root", mysql.password)).sql("create database if not exists empty_cli").update()
         val empty: Printed = run(settings = settings(url = mysql.jdbcUrl.replace("/${mysql.databaseName}", "/empty_cli"), username = "root"))
@@ -228,8 +267,8 @@ class InboxCommandTest(
     }
 
     // 서버가 설정 파일에서 읽는 값을 명령의 인자로 준다.
-    private fun settings(mode: String = "app", url: String = mysql.jdbcUrl, username: String = mysql.username, password: String = mysql.password): Settings = Settings.load(
-        Path.of("").toAbsolutePath(), "--ade.mode=$mode", "--ade.github.git-url=https://github.com", "--spring.datasource.url=$url", "--spring.datasource.username=$username", "--spring.datasource.password=$password",
+    private fun settings(mode: String = "app", url: String = mysql.jdbcUrl, username: String = mysql.username, password: String = mysql.password, more: List<String> = emptyList()): Settings = Settings.load(
+        Path.of("").toAbsolutePath(), "--ade.mode=$mode", "--ade.github.git-url=https://github.com", "--spring.datasource.url=$url", "--spring.datasource.username=$username", "--spring.datasource.password=$password", *more.toTypedArray(),
     )
 
     private fun title(project: Project, issue: Int, title: String) =
