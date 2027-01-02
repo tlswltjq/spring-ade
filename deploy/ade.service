@@ -16,6 +16,8 @@ StartLimitBurst=5
 
 [Service]
 User=ade
+RuntimeDirectory=ade-audit
+RuntimeDirectoryMode=0700
 WorkingDirectory=/home/ade/spring-ade
 # Java가 한글이 든 파일 이름을 다루는 데 필요하다.
 Environment=LANG=C.UTF-8

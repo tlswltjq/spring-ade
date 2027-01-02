@@ -866,3 +866,11 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 - `ade.model-prices`로 계산한 Codex와 분석의 비용이 실제 청구와 맞는지
 - ChatGPT 구독으로 Codex를 실행할 때 실제 서버가 어떻게 답하는지. 가짜 로그인과 가짜 API로만 확인했다. 모델을 부르는 주소(`docker/agent/codex/config.toml`의 `chatgpt`)가 받아들여지는지, 접근 token이 얼마 만에 만료되는지, 한도와 로그인 거절이 어떤 모양으로 오는지를 실제 계정으로 처음 실행할 때 본다
 - Windows와 macOS의 Docker Desktop에서 network 격리가 Linux와 같은지. 켜기 전에 `./gradlew preflight`로 확인한다
+
+## 설치 서버의 보안 진단
+
+설치 서버의 CLI는 GitHub에서 저장소 정보를 읽고 ADE 프로젝트 설정을 별도로 대조합니다. 설치 폴더에 예전 Compose DB가 남은 상태에서 서버가 외부 MySQL로 옮겨가도 과거 값을 운영 설정으로 표시하지 않도록 합니다.
+
+- systemd가 서비스 실행마다 전용 디렉터리 `/run/ade-audit`를 만듭니다. 앱 모드 서버가 준비되면 실제 JDBC 연결의 기본 데이터베이스 이름이 `ade`인지 확인하고 현재 서비스 실행 ID와 MySQL 서버 UUID만 기록합니다. 진단 기록을 만들 수 없어도 서버는 계속 실행합니다.
+- CLI는 설정 조회 전후에 실행 ID와 기록을 대조합니다. Compose DB에서 설정을 조회하는 SQL은 MySQL 서버 UUID가 일치하는 행만 반환합니다. 저장소 이름이 재사용된 경우를 위해 GitHub의 숫자 ID도 비교합니다.
+- 이 검사는 MySQL 서버 UUID가 인스턴스별로 고유하다는 전제를 사용합니다. 외부 DB에 직접 접속하지 않으며 JDBC 주소나 인증 정보를 진단 파일에 저장하지 않습니다.
