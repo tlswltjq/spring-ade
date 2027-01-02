@@ -85,6 +85,153 @@ class MergeOutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("병합한다고 알린 뒤 ADE보다 먼저 사람이 병합해도 리뷰 결과를 또 남기지 않는다")
+    fun staysQuietWhenMergedByHandAfterNotice() {
+        turnOn()
+        val task: TaskId = open(12)
+        trackPullRequests.execute()
+        assertEquals("WAITING 병합 가능하다고 판정했습니다. 곧 병합합니다.", state(task))
+        sendReplies.execute()
+        assertTrue("판정: 병합 가능" in comments.written.single(), comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("최종 결정권자에게 물으며 리뷰를 알렸으면, 답하지 않고 직접 병합해도 리뷰 결과를 또 남기지 않는다")
+    fun staysQuietWhenMergedByHandAfterQuestion() {
+        turnOn()
+        hold()
+        open(12)
+        track(3)
+        assertTrue(comments.written.single().let { "병합할까요?" in it && "결제 규칙이 바뀐다." in it }, comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { LATE in it }, comments.written.toString())
+        assertEquals(1, comments.written.count { "결제 규칙이 바뀐다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("물은 뒤에 다시 리뷰해 통과한 결과는 PR에 알린 적이 없다. 사람이 병합하면 그 결과를 한 번 남긴다")
+    fun reportsReviewNotShownInQuestion() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track(3)
+        assertEquals(1, comments.written.size, comments.written.toString())
+
+        pass()
+        say("/ade 다시 봐 주세요")
+        track(2)
+        runNextTask.execute()
+        track(3)
+        assertEquals(listOf("HELD", "APPROVED"), rows("select result from task_fix where task_id = '${task.value}' order by fix_number"))
+        assertFalse(comments.written.any { "무엇을 바꿨다." in it }, comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(1, comments.written.count { LATE in it && "무엇을 바꿨다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("ADE가 병합한 밖에서 연 PR에는 리뷰 결과를 따로 남기지 않는다. 물어서 병합한 것도 같다")
+    fun staysQuietAfterOwnMerge() {
+        turnOn()
+        hold()
+        val task: TaskId = open(12)
+        track(3)
+        post("/ade ${question().label} 1")
+        track(2)
+        assertEquals("MERGED null", state(task))
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { LATE in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("ADE가 병합한 다른 PR 때문에 자동 병합을 스스로 중단해도, 그전에 사람이 병합한 PR의 알리지 못한 리뷰 결과는 남긴다")
+    fun reportsVerdictWhenAdeHaltsAfterPersonMerged() {
+        val project: Project = turnOn()
+        val first: TaskId = open(12)
+        track()
+        assertEquals("MERGED null", state(first))
+        review("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        list(13)
+        runReview()
+        // 13번은 리뷰 결과를 알리기 전에 사람이 병합했다. 그 뒤에 12번을 병합한 기준 branch의 CI가 실패해 ADE가 자동 병합을 멈춘다.
+        change(13) { it.copy(state = PullRequestState.MERGED) }
+        pullRequests.listed = pullRequests.listed.filter { it.number != 13 }
+        failBase()
+        merged(12)
+        track(3)
+        val policy: AutoMergePolicy = getAutoMerge.execute(viewer, project.id)
+        // 사람이 리뷰 설정을 저장한 적은 없다. 서버가 판정만 하도록 바꿨다.
+        assertEquals(ReviewMode.REVIEW, policy.mode)
+        assertNotNull(policy.haltedReason)
+        assertEquals(1, comments.written.count { LATE in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("물으며 알린 리뷰 글의 가운데에 주석을 여는 표시가 있어도, 직접 병합한 뒤에 리뷰 결과를 또 남기지 않는다")
+    fun staysQuietWhenAskedReportHasCommentMark() {
+        turnOn()
+        // 질문에는 주석을 여는 표시를 바꿔 적어(PullRequestWriter.inquiryAsked) 리뷰어의 글과 달라진다. 물으며 보인 리뷰는 글이 아니라 질문에 적어 둔 것(Inquiry.told)으로 찾는다.
+        review("가".repeat(57) + "<!-- 참고 -->\n결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        open(12)
+        track(3)
+        assertTrue(comments.written.single().let { "병합할까요?" in it && "결제 규칙이 바뀐다." in it }, comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { LATE in it }, comments.written.toString())
+        assertEquals(1, comments.written.count { "결제 규칙이 바뀐다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("앞 리뷰의 글이 code block을 닫지 않았어도, 두 리뷰를 함께 적어 물었으면 직접 병합한 뒤에 마지막 리뷰의 결과를 또 남기지 않는다")
+    fun staysQuietWhenEarlierReviewLeavesCodeBlockOpen() {
+        turnOn()
+        review("결제 규칙이 바뀐다.\n```kotlin\nval fee = 100\nVERDICT: HOLD")
+        val task: TaskId = open(12)
+        track(3)
+        assertEquals(1, comments.written.size, comments.written.toString())
+
+        review("`@Transactional`이 빠져 결제가 두 번 될 수 있다.\nVERDICT: HOLD")
+        say("/ade 다시 봐 주세요")
+        track(2)
+        runNextTask.execute()
+        track(3)
+        assertEquals(listOf("HELD", "HELD"), rows("select result from task_fix where task_id = '${task.value}' order by fix_number"))
+        // 두 리뷰를 함께 적어 다시 물었다.
+        assertTrue(comments.written.last().let { "병합할까요?" in it && "val fee = 100" in it && "결제가 두 번 될 수 있다." in it }, comments.written.toString())
+        val told: Int = comments.written.count { "결제가 두 번 될 수 있다." in it }
+
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { LATE in it }, comments.written.toString())
+        assertEquals(told, comments.written.count { "결제가 두 번 될 수 있다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("물으며 알린 리뷰 글이 빈 줄과 주석, code block, 사람을 부르는 말, 이슈를 닫는 말로 시작해도 직접 병합한 뒤에 리뷰 결과를 또 남기지 않는다")
+    fun staysQuietWhenAskedReportStartsAwkwardly() {
+        turnOn()
+        review("\n\n   \n<!-- 숨긴 말 -->\n```kotlin\n@Service class Login\n```\n@octocat Fixes #7 [skip ci]\n결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        open(12)
+        track(3)
+        assertTrue(comments.written.single().let { "병합할까요?" in it && "결제 규칙이 바뀐다." in it }, comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { LATE in it }, comments.written.toString())
+        assertEquals(1, comments.written.count { "결제 규칙이 바뀐다." in it }, comments.written.toString())
+    }
+
+    @Test
     @DisplayName("사람이 정할 것이면 저장소의 주인을 PR에서 불러 묻고 기다린다. 다른 동료의 답은 받지 않는다. 병합한다고 답하면 다시 리뷰하지 않고 병합한다")
     fun asksDecisionMaker() {
         turnOn()
@@ -1062,4 +1209,9 @@ class MergeOutsidePullRequestTest(
     }
 
     private fun PullRequestSnapshot.on(branch: String) = PullRequestSnapshot(state, headCommit, openedAt, endedAt, updatedAt, conflicted, isDraft, branch, mergeability, mergeCommit, title, body, author)
+
+    companion object {
+        // 병합된 뒤에 남기는 리뷰 결과의 첫머리(VerdictWriter.afterMerge).
+        private const val LATE = "리뷰 결과를 게시하기 전에 병합됐습니다"
+    }
 }

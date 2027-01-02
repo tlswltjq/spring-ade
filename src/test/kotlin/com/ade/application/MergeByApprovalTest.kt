@@ -54,6 +54,58 @@ class MergeByApprovalTest(
     }
 
     @Test
+    @DisplayName("넘기며 알린 리뷰는 Approve한 뒤 ADE가 기준 branch를 합치는 사이에 사람이 직접 병합해도 다시 남기지 않는다")
+    fun staysQuietWhenMergedByHandAfterApprove() {
+        answer("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        val task: TaskId = openHeld()
+        assertEquals(1, comments.written.count { "결제 규칙이 바뀐다." in it }, comments.written.toString())
+
+        pullRequests.behind = { 1 }
+        showReplies()
+        submit(ReviewState.APPROVED)
+        track(2)
+        assertTrue(state(task).startsWith("ACTIVE"), state(task))
+        merged(12)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertEquals(1, comments.written.count { "결제 규칙이 바뀐다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("리뷰가 끝나기 전에 Approve한 PR을 ADE가 병합하기 전에 사람이 병합하면, 알리지 못한 리뷰 결과를 남긴다")
+    fun reportsVerdictWhenMergedByHandAfterEarlyApprove() {
+        val task: TaskId = openOwn()
+        track(2)
+        submit(ReviewState.APPROVED)
+        runNextTask.execute()
+        pullRequests.behind = { 1 }
+        track(2)
+        assertTrue(state(task).startsWith("ACTIVE"), state(task))
+        assertFalse(comments.written.any { "무엇을 바꿨다." in it }, comments.written.toString())
+
+        merged(12)
+        track(3)
+        assertEquals(emptyList<String>(), pullRequests.merged.toList())
+        assertTrue(comments.written.any { "무엇을 바꿨다." in it }, "리뷰한 글이 GitHub에 남지 않았다: ${comments.written}")
+    }
+
+    @Test
+    @DisplayName("리뷰가 끝나기 전에 Approve한 PR을 ADE가 병합했으면, 병합된 뒤에 리뷰 결과를 따로 남기지 않는다")
+    fun staysQuietWhenAdeMergedAfterEarlyApprove() {
+        val task: TaskId = openOwn()
+        track(2)
+        submit(ReviewState.APPROVED)
+        runNextTask.execute()
+        track(3)
+        assertEquals(listOf("12 ${commit(12, 1)}"), pullRequests.merged.toList())
+        assertTrue(state(task).startsWith("MERGED"), state(task))
+
+        merged(12)
+        track(3)
+        assertEquals(0, comments.written.count { "리뷰 결과를 게시하기 전에 병합됐습니다" in it }, comments.written.toString())
+    }
+
+    @Test
     @DisplayName("리뷰만 하는 프로젝트는 최종 결정권자가 승인해도 병합하지 않는다")
     fun onlyReviewsDespiteApproval() {
         val task = openOwn()

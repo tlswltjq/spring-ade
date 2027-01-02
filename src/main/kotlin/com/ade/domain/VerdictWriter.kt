@@ -2,7 +2,7 @@ package com.ade.domain
 
 import org.springframework.stereotype.Component
 
-// 밖에서 연 PR의 판정을 알리는 댓글을 쓴다. 판정을 맨 앞에 두고, 리뷰한 에이전트의 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 앞의 글이 가려지지 않는다.
+// 밖에서 연 PR의 판정을 알리는 댓글을 쓴다. 병합된 뒤에 남기는 리뷰 결과는 ADE가 연 PR의 것도 쓴다. 판정을 맨 앞에 두고, 리뷰한 에이전트의 글은 맨 뒤에 둔다. 닫지 않은 code block이 있어도 앞의 글이 가려지지 않는다.
 @Component
 class VerdictWriter(
     private val pullRequestWriter: PullRequestWriter,
@@ -94,6 +94,27 @@ class VerdictWriter(
     fun unfinished(review: TaskFix): String = write("**리뷰를 완료하지 못했습니다.** 다시 요청하려면 `/ade`로 시작하는 댓글을 작성해 주세요.", pullRequestWriter.quote(review.report))
 
     fun unread(reason: String): String = "**리뷰를 진행하지 못했습니다.** $reason"
+
+    // 리뷰한 결과를 알리기 전에 사람이 병합한 PR에 남기는 글(LateVerdictReporter). 이미 병합됐으므로 병합할지 묻거나 고쳐 달라고 하지 않는다.
+    // mergedHead는 병합될 때 PR의 마지막 commit이다. isFixed면 이 리뷰의 지적을 ADE가 고친 commit이 있고, isFollowed면 이 리뷰 뒤의 리뷰를 끝내지 못했거나 시작하지 못했다.
+    fun afterMerge(task: Task, review: TaskFix, mergedHead: String?, isFixed: Boolean, isFollowed: Boolean): String {
+        // 기준 branch를 합치기만 한 commit일 수도 있다. 그것도 리뷰한 코드는 아니다.
+        val unreviewed: String? = mergedHead?.takeIf { it != review.headCommit }?.let { " 병합 시점의 마지막 커밋(${it.take(COMMIT_LENGTH)})은 리뷰한 커밋과 다릅니다. 그사이에 추가된 변경은 리뷰하지 않았습니다." }
+        val baseBranch: String = (review.cause as? FixCause.MergeReview)?.baseBranch ?: task.baseBranch
+        // 등급이 높아 넘긴 통과는 열린 PR에 알릴 때처럼 병합 가능으로 적는다(PullRequestWriter.mergeHeld). 등급은 아래에 따로 적는다.
+        val verdict: String = when (review.result) {
+            FixResult.RETURNED -> "**판정: 수정 필요.** ${if (isFixed) "ADE가 지적 사항을 수정한 커밋을 추가했지만 다시 리뷰하지는 못했습니다." else "지적 사항이 병합된 코드에 남아 있을 수 있습니다."} 확인한 뒤 필요하면 후속 PR로 수정해 주세요."
+            FixResult.HELD -> "**판정: 담당자 확인 필요.** 병합된 코드에 담당자가 확인할 사항이 있습니다."
+            else -> "**판정: 병합 가능.**"
+        }
+        return write(
+            "**이 PR은 ADE가 리뷰 결과를 게시하기 전에 병합됐습니다.** 병합 전의 코드를 리뷰한 결과를 기록으로 남깁니다. ADE는 병합을 되돌리거나 코드를 수정하지 않습니다.",
+            "`$baseBranch` 브랜치와 비교해 커밋 ${review.headCommit.take(COMMIT_LENGTH)}까지 리뷰했습니다.${unreviewed.orEmpty()}${if (isFollowed) " 이 리뷰 뒤에 다시 요청된 리뷰는 완료되지 않았습니다." else ""}",
+            verdict,
+            gradeOf(review),
+            pullRequestWriter.quote(review.report),
+        )
+    }
 
     // 등급이나 깊은 리뷰였다는 것. 둘 다 없으면 없다.
     private fun gradeOf(review: TaskFix): String? = listOfNotNull(
