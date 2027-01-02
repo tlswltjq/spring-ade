@@ -1,15 +1,17 @@
 package com.ade.domain
 
 import com.ade.storage.InboxRepository
+import com.ade.storage.InquiryRepository
 import com.ade.storage.ProjectWorkRepository
 import org.springframework.stereotype.Component
 
 // 사람을 기다리는 것을 모아 읽는다. workspaceId가 없으면(ade.mode=local) 모두다.
+// 읽기만 하는 것에만 기댄다. ade inbox 명령(cli)이 서버 없이 이것을 쓴다.
 @Component
 class InboxReader(
     private val inboxRepository: InboxRepository,
     private val projectWorkRepository: ProjectWorkRepository,
-    private val inquiryDesk: InquiryDesk,
+    private val inquiryRepository: InquiryRepository,
     private val taskSummaryReader: TaskSummaryReader,
     private val autoMergeReader: AutoMergeReader,
 ) {
@@ -24,7 +26,7 @@ class InboxReader(
     fun read(workspaceId: WorkspaceId?, counts: InboxCounts, size: Int, others: Int): Inbox {
         fun find(turns: List<Turn>, limit: Int, newestFirst: Boolean = false): List<TaskId> =
             if (limit == 0 || turns.none { counts.turns.containsKey(it) }) emptyList() else inboxRepository.findTasks(workspaceId, turns, limit, newestFirst)
-        val inquiries: List<Inquiry> = if (counts.questions == 0) emptyList() else inboxRepository.findInquiries(workspaceId, size).map { inquiryDesk.read(it) }
+        val inquiries: List<Inquiry> = if (counts.questions == 0) emptyList() else inboxRepository.findInquiries(workspaceId, size).map { inquiryRepository.find(it) ?: throw InquiryNotFoundException() }
         val stopped: List<TaskId> = find(Turn.TASKS, size)
         val reviews: List<TaskId> = find(Turn.REVIEWS, size)
         val rest: List<TaskId> = find(Turn.entries.filter { it.isWorking }, others, newestFirst = true) + find(Turn.entries.filter { it.isWaiting }, others, newestFirst = true)
