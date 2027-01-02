@@ -256,6 +256,450 @@ class OutsidePullRequestTest(
     }
 
     @Test
+    @DisplayName("리뷰를 마친 뒤 판정을 알리기 전에 병합된 PR에는 리뷰 결과를 한 번 남긴다. 게시 전에 병합됐다고 적고, 병합을 묻거나 PR 작성자에게 수정을 요청하지 않는다")
+    fun reportsVerdictAfterMerge() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        val task: TaskId = review()
+        merge(12)
+        track(3)
+        sendReplies.execute()
+
+        val comment: String = comments.written.single()
+        assertTrue("리뷰 결과를 게시하기 전에 병합됐습니다" in comment && "판정: 수정 필요" in comment && "1. 동시에 부르면 틀린다." in comment && commit(12, 1).take(7) in comment, comment)
+        assertFalse("push하면" in comment || "Approve" in comment || "병합할까요" in comment || "@$AUTHOR" in comment, comment)
+        assertEquals(PullRequestState.MERGED, getTask.execute(task, viewer).pullRequest?.state)
+
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+        assertEquals(1, agentRunner.ran.size)
+    }
+
+    @Test
+    @DisplayName("리뷰하는 도중에 병합된 PR에는 리뷰가 끝난 뒤에 결과를 남긴다. 리뷰한 뒤의 commit까지 병합됐으면 병합된 commit은 리뷰하지 않았다고 적는다")
+    fun reportsReviewFinishedAfterMerge() {
+        turnOn()
+        open(12)
+        agentRunner.behavior = { _: AgentJob ->
+            change(12) { it.copy(head = commit(12, 2)) }
+            merge(12)
+            // 리뷰하는 사이에 서버가 병합된 것을 알아챈다. 아직 끝난 리뷰가 없어 남길 것이 없다.
+            track()
+            sendReplies.execute()
+            assertEquals(emptyList<String>(), comments.written.toList())
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "무엇을 바꿨다.\nGRADE: T2\nVERDICT: MERGE", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+        val task: TaskId = review()
+        assertEquals(listOf("MERGE_REVIEW APPROVED"), fixes(task))
+        track()
+        sendReplies.execute()
+
+        val comment: String = comments.written.single()
+        assertTrue("리뷰 결과를 게시하기 전에 병합됐습니다" in comment && "판정: 병합 가능" in comment && "무엇을 바꿨다." in comment, comment)
+        assertTrue("커밋 ${commit(12, 1).take(7)}까지 리뷰했습니다" in comment && "병합 시점의 마지막 커밋(${commit(12, 2).take(7)})은 리뷰한 커밋과 다릅니다. 그사이에 추가된 변경은 리뷰하지 않았습니다." in comment, comment)
+        assertFalse("병합은 직접 진행해 주세요" in comment, comment)
+    }
+
+    @Test
+    @DisplayName("이미 알린 판정은 PR이 병합된 뒤에 다시 남기지 않는다")
+    fun staysQuietAfterMergeWhenTold() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("병합하지 않고 닫은 PR에는 알리지 못한 리뷰 결과를 남기지 않는다")
+    fun staysQuietAfterClose() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        change(12) { it.copy(state = PullRequestState.CLOSED) }
+        pullRequests.listed = emptyList()
+        track(3)
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
+    @DisplayName("끝내지 못한 리뷰는 PR이 병합된 뒤에 결과로 남기지 않는다")
+    fun staysQuietAfterUnfinishedReview() {
+        turnOn()
+        open(12)
+        // 등급을 적지 않은 통과는 끝내지 못한 리뷰다.
+        answer("무엇을 바꿨다.\nVERDICT: MERGE")
+        val task: TaskId = review()
+        assertEquals(listOf("MERGE_REVIEW HELD"), fixes(task))
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(emptyList<String>(), comments.written.toList())
+    }
+
+    @Test
+    @DisplayName("병합된 뒤에 남기는 글도 리뷰어의 글이 사람을 부르거나 이슈를 닫지 않게 하고, 길면 자른다")
+    fun quotesReportAfterMerge() {
+        turnOn()
+        open(12)
+        answer("@octocat 확인해 주세요. Fixes #7 [skip ci]\n/ade 1\n" + "가".repeat(120_000) + "\nVERDICT: FIX")
+        review()
+        merge(12)
+        track(3)
+        sendReplies.execute()
+
+        val comment: String = comments.written.single()
+        assertTrue(LATE in comment && "판정: 수정 필요" in comment, comment.take(600))
+        assertFalse("@octocat" in comment || "Fixes #7" in comment || "[skip ci]" in comment, comment.take(600))
+        assertTrue(comment.startsWith("<!-- ade:") && comment.length < 65_536, "${comment.length} ${comment.take(100)}")
+    }
+
+    @Test
+    @DisplayName("판정을 적어 두고 아직 달지 못한 사이에 병합돼도 결과를 따로 남기지 않는다")
+    fun staysQuietWhenVerdictNotSentYet() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        track(3)
+        assertEquals(emptyList<String>(), comments.written.toList())
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+        assertFalse(LATE in comments.written.single(), comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("첫 리뷰를 통과하고 깊은 리뷰를 기다리다 병합되면 첫 리뷰의 결과를 남긴다")
+    fun reportsFirstReviewWhenDeepReviewDropped() {
+        turnOn()
+        open(12)
+        pullRequests.files = { List(11) { ChangedFile("src/Name$it.kt", null, removed = false, lines = 2, patch = "+a") } }
+        val task: TaskId = review()
+        track(2)
+        assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+        assertEquals(emptyList<String>(), comments.written.toList())
+        merge(12)
+        track(3)
+        sendReplies.execute()
+
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW DROPPED"), fixes(task))
+        val comment: String = comments.written.single()
+        assertTrue(LATE in comment && "판정: 병합 가능" in comment && "이 리뷰 뒤에 다시 요청된 리뷰는 완료되지 않았습니다" in comment, comment)
+    }
+
+    @Test
+    @DisplayName("판정을 알리기 바로 전의 백업에서 되살려도, GitHub에 이미 있는 판정을 병합된 뒤에 또 남기지 않는다")
+    fun staysQuietAfterRestore() {
+        val project: Project = turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+        merge(12)
+
+        // 리뷰는 끝났지만 판정을 알리기 전의 백업이다. 그 뒤에 알린 것과 병합된 것은 DB에 없다.
+        jdbcClient.sql("delete from reply").update()
+        jdbcClient.sql("delete from auto_merge").update()
+        jdbcClient.sql("insert into restoration (restored_at) values (utc_timestamp(6))").update()
+        recoverInterruptedTasks.execute()
+        assertEquals(ReviewMode.OFF, getAutoMerge.execute(viewer, project.id).mode)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("리뷰하는 사이에 /ade로 시켜 판정을 알리지 않고 다시 리뷰했는데 끝내지 못했으면, 병합된 뒤에 앞의 리뷰 결과를 남긴다")
+    fun reportsEarlierReviewWhenLaterUnfinishedWasTold() {
+        turnOn()
+        open(12)
+        agentRunner.behavior = { _: AgentJob ->
+            // 리뷰하는 사이에 운영자가 더 보라고 시켰다.
+            say(12, remark("octo", "OWNER", "/ade 결제도 봐 줘", id = 7))
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "1. 동시에 부르면 틀린다.\nVERDICT: FIX", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+        val task: TaskId = review()
+        assertEquals(listOf("MERGE_REVIEW RETURNED"), fixes(task))
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        repeat(2) {
+            track(2)
+            assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+            runNextTask.execute()
+            jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        }
+        track(3)
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(task))
+        // 앞의 리뷰가 지적한 것은 PR에 알린 적이 없다.
+        assertTrue(comments.written.single().let { "리뷰를 완료하지 못했습니다" in it && "동시에 부르면 틀린다" !in it }, comments.written.toString())
+
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertTrue(comments.written.any { "1. 동시에 부르면 틀린다." in it }, "리뷰한 글이 GitHub에 남지 않았다: ${comments.written}")
+    }
+
+    @Test
+    @DisplayName("깊은 리뷰를 끝내지 못해 첫 리뷰의 판정을 그 이름으로 알렸으면 병합된 뒤에 다시 남기지 않는다")
+    fun staysQuietWhenToldUnderDeepReview() {
+        turnOn()
+        open(12)
+        pullRequests.files = { List(11) { ChangedFile("src/Name$it.kt", null, removed = false, lines = 2, patch = "+a") } }
+        val task: TaskId = review()
+        agentRunner.behavior = { AgentResult(AgentOutcome.FAILED, failureReason = "모델이 답하지 않았다") }
+        repeat(2) {
+            track(2)
+            assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+            runNextTask.execute()
+            jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        }
+        track(3)
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW APPROVED", "MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(task))
+        assertTrue(comments.written.single().let { "판정: 병합 가능" in it && "무엇을 바꿨다." in it }, comments.written.toString())
+
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("판정을 알린 뒤 /ade로 다시 시킨 리뷰를 기다리다 병합되면 앞의 판정을 다시 남기지 않는다")
+    fun staysQuietWhenToldThenAskedAgain() {
+        turnOn()
+        open(12)
+        answer("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        val task: TaskId = review()
+        track()
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+
+        say(12, remark("octo", "OWNER", "/ade 결제 규칙은 바꾸기로 했다", id = 7))
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW HELD", "MERGE_REVIEW DROPPED"), fixes(task))
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("판정을 알린 뒤 /ade로 다시 시킨 리뷰가 앞 리뷰와 같은 글을 적었어도, 그 결과를 알리기 전에 병합되면 다시 리뷰한 결과를 한 번 남긴다")
+    fun reportsRepeatedReviewWithSameTextAsToldOne() {
+        turnOn()
+        open(12)
+        answer("결제 규칙이 바뀐다.\nVERDICT: HOLD")
+        val task: TaskId = review()
+        track()
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+
+        say(12, remark("octo", "OWNER", "/ade 결제 규칙은 바꾸기로 했다", id = 7))
+        track()
+        assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+        // 다시 리뷰했지만 같은 글을 적었다. 그 결과를 알리기 전에 병합됐다.
+        assertTrue(runNextTask.execute().toString().isNotEmpty())
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(task))
+        assertEquals(1, comments.written.count { LATE in it }, comments.written.toString())
+        track(3)
+        sendReplies.execute()
+        assertEquals(2, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("다시 한 리뷰가 앞 리뷰와 같은 머리말로 시작해 통과시켰지만 등급을 적지 않아 끝내지 못했으면, 그 안내를 알렸어도 병합된 뒤에 앞 리뷰의 지적을 남긴다")
+    fun reportsEarlierFindingsWhenLaterUnfinishedStartsAlike() {
+        turnOn()
+        open(12)
+        // 리뷰어는 정해진 제목(### 변경 내용)과 변경의 설명으로 글을 시작한다(MergeReviewPromptWriter). 같은 commit을 다시 리뷰하면 첫머리가 같기 쉽다.
+        val opening: String = "### 변경 내용\n로그인 화면에서 비밀번호를 확인하는 순서를 바꿨습니다. 세션을 만들기 전에 계정이 잠겼는지 먼저 확인합니다."
+        agentRunner.behavior = { _: AgentJob ->
+            // 리뷰하는 사이에 운영자가 더 보라고 시켰다.
+            say(12, remark("octo", "OWNER", "/ade 결제도 봐 줘", id = 7))
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "$opening\n\n### 수정이 필요한 사항\n1. 동시에 부르면 틀린다.\nVERDICT: FIX", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+        val task: TaskId = review()
+        assertEquals(listOf("MERGE_REVIEW RETURNED"), fixes(task))
+        // 다시 리뷰한 에이전트는 통과시켰지만 등급을 적지 않았다. 끝내지 못한 리뷰다.
+        answer("$opening\n\n문제를 찾지 못했습니다.\nVERDICT: MERGE")
+        repeat(2) {
+            track(2)
+            assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+            runNextTask.execute()
+            jdbcClient.sql("update task_fix set finished_at = finished_at - interval 6 minute").update()
+        }
+        track(3)
+        sendReplies.execute()
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "MERGE_REVIEW HELD", "MERGE_REVIEW HELD"), fixes(task))
+        // 앞의 리뷰가 지적한 것은 PR에 알린 적이 없다.
+        assertTrue(comments.written.single().let { "리뷰를 완료하지 못했습니다" in it && "동시에 부르면 틀린다" !in it }, comments.written.toString())
+
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertTrue(comments.written.any { "1. 동시에 부르면 틀린다." in it }, "앞 리뷰의 지적이 GitHub에 남지 않았다: ${comments.written}")
+    }
+
+    @Test
+    @DisplayName("리뷰 결과를 알리기 전에 병합된 뒤 리뷰 설정을 저장해도 결과를 남긴다. 설정을 저장한 때로는 가리지 않는다")
+    fun reportsWhenSettingsSavedAfterMerge() {
+        val project: Project = turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        merge(12)
+        saveAutoMerge.execute(viewer, project.id, getAutoMerge.execute(viewer, project.id).copy(maxLines = 300))
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { LATE in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("앞 리뷰의 판정을 알리지 못한 채 다시 리뷰하는 도중에 병합되면, 그 리뷰가 끝날 때까지 기다렸다가 마지막 리뷰의 결과만 한 번 남긴다")
+    fun waitsForRunningReviewBeforeReporting() {
+        turnOn()
+        open(12)
+        agentRunner.behavior = { _: AgentJob ->
+            // 리뷰하는 사이에 운영자가 더 보라고 시켰다. 앞 리뷰의 판정은 알리지 않고 다시 리뷰한다.
+            say(12, remark("octo", "OWNER", "/ade 결제도 봐 줘", id = 7))
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "1. 동시에 부르면 틀린다.\nVERDICT: FIX", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+        val task: TaskId = review()
+        track(2)
+        assertEquals("QUEUED", state(task).substringBefore(' '), state(task))
+        val during: MutableList<String> = mutableListOf()
+        agentRunner.behavior = { _: AgentJob ->
+            merge(12)
+            // 다시 리뷰하는 사이에 서버가 병합된 것을 알아챈다. 앞 리뷰는 끝났지만 마지막 리뷰가 아직 돌고 있다.
+            track()
+            sendReplies.execute()
+            during += comments.written
+            AgentResult(AgentOutcome.SUCCEEDED, finalResponse = "결제까지 보았다.\nGRADE: T2\nVERDICT: MERGE", sessionId = "session-1", cliVersion = "1.2.3")
+        }
+        runNextTask.execute()
+        assertEquals(listOf("MERGE_REVIEW RETURNED", "MERGE_REVIEW APPROVED"), fixes(task))
+        assertEquals(emptyList<String>(), during.toList(), "리뷰가 끝나기 전에 앞 리뷰의 결과를 남겼다")
+        track(3)
+        sendReplies.execute()
+        val comment: String = comments.written.single()
+        assertTrue(LATE in comment && "판정: 병합 가능" in comment && "결제까지 보았다." in comment && "동시에 부르면 틀린다" !in comment, comment)
+    }
+
+    @Test
+    @DisplayName("판정을 알리기 바로 전의 백업에서 되살린 뒤 다시 맡긴 프로젝트에서, 그 뒤에 병합된 PR에도 GitHub에 이미 있는 판정을 또 남기지 않는다")
+    fun staysQuietWhenMergedAfterRestoreAndTurnedOnAgain() {
+        val project: Project = turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size)
+
+        // 리뷰는 끝났지만 판정을 알리기 전의 백업이다. 그 뒤에 알린 것은 DB에 없다.
+        jdbcClient.sql("delete from reply").update()
+        jdbcClient.sql("delete from auto_merge").update()
+        jdbcClient.sql("insert into restoration (restored_at) values (utc_timestamp(6))").update()
+        recoverInterruptedTasks.execute()
+        assertEquals(ReviewMode.OFF, getAutoMerge.execute(viewer, project.id).mode)
+        chooseReviewMode.execute(viewer, project.id, ReviewMode.REVIEW)
+        // 다시 맡긴 뒤, ADE가 PR을 다시 보기 전에 사람이 병합했다. 설정을 저장한 것은 병합되기 전이다.
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("리뷰 글이 빈 줄과 code block, 사람을 부르는 말, 이슈를 닫는 말, 주석으로 시작해도 이미 알린 판정을 병합된 뒤에 다시 남기지 않는다")
+    fun staysQuietWhenToldReportStartsAwkwardly() {
+        turnOn()
+        open(12)
+        answer("\n\n   \n```kotlin\n@Service class Login\n```\n@octocat Fixes #7 [skip ci] <!-- 숨긴 말 -->\n1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        track(3)
+        sendReplies.execute()
+        assertTrue(comments.written.single().let { "판정: 수정 필요" in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.size, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("다른 프로젝트의 같은 번호 PR에 같은 글을 단 적이 있어도, 이 PR에는 알리지 못한 리뷰 결과를 남긴다")
+    fun ignoresReplyOnSameNumberOfAnotherProject() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        // PR을 리뷰하지 않는 다른 프로젝트다. 그 저장소의 12번에 같은 글을 이미 달았다.
+        val other: Project = testProjects.create(viewer)
+        jdbcClient.sql("insert into reply (id, repo, issue_number, body, created_at, sent_at, project_id) values ('cmt_other', 'octo/other', 12, ?, utc_timestamp(6), utc_timestamp(6), ?)")
+            .params("**판정: 수정 필요.**\n\n1. 동시에 부르면 틀린다.", other.id.value).update()
+        merge(12)
+        track(3)
+        sendReplies.execute()
+        assertEquals(1, comments.written.count { LATE in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+    }
+
+    @Test
+    @DisplayName("병합된 PR 하나의 리뷰 기록을 읽지 못해도 새 PR을 찾아 리뷰하고 다른 PR의 리뷰 결과를 남긴다. 읽을 수 있게 되면 그 PR에도 남긴다")
+    fun keepsGoingWhenOneMergedPullRequestFails() {
+        turnOn()
+        open(12)
+        answer("1. 동시에 부르면 틀린다.\nVERDICT: FIX")
+        review()
+        merge(12)
+        // 12번의 리뷰 기록을 읽다가 실패하게 한다. 리뷰어의 이름이 없는 기록은 읽지 못한다(TaskFixRepository).
+        jdbcClient.sql("alter table task_fix alter check ck_task_fix_kind not enforced").update()
+        try {
+            jdbcClient.sql("update task_fix set reviewer = null").update()
+            // 13번은 그 뒤에 열렸다. 12번에서 실패해도 찾아서 리뷰한다.
+            open(13)
+            answer("2. 잠그지 않는다.\nVERDICT: FIX")
+            track(2)
+            assertEquals(1, rows("select id from task where status = 'QUEUED'").size)
+            runNextTask.execute()
+            merge(13)
+            track(3)
+            sendReplies.execute()
+            assertEquals(listOf(true), comments.written.map { LATE in it && "2. 잠그지 않는다." in it }, comments.written.toString())
+
+            jdbcClient.sql("update task_fix set reviewer = ? where reviewer is null").param(REVIEWER).update()
+            track()
+            sendReplies.execute()
+            assertEquals(1, comments.written.count { LATE in it && "1. 동시에 부르면 틀린다." in it }, comments.written.toString())
+            assertEquals(2, comments.written.size, comments.written.toString())
+        } finally {
+            jdbcClient.sql("update task_fix set reviewer = ? where kind = 'MERGE_REVIEW' and reviewer is null").param(REVIEWER).update()
+            jdbcClient.sql("alter table task_fix alter check ck_task_fix_kind enforced").update()
+        }
+    }
+
+    @Test
     @DisplayName("사람에게 넘긴 판정은 이유와 함께 알린다. /ade로 시키면 같은 commit을 한 번 더 본다. 모르는 사람의 /ade는 듣지 않는다")
     fun reviewsAgainOnRequest() {
         turnOn()
@@ -871,6 +1315,12 @@ class OutsidePullRequestTest(
 
     private fun push(number: Int, version: Int) = change(number) { it.copy(head = commit(number, version)) }
 
+    // 사람이 GitHub에서 병합했다. 열린 PR의 목록에서도 빠진다.
+    private fun merge(number: Int) {
+        change(number) { it.copy(state = PullRequestState.MERGED) }
+        pullRequests.listed = pullRequests.listed.filterNot { it.number == number }
+    }
+
     private fun say(number: Int, remark: Remark) {
         comments.remarks += remark
         change(number) { it }
@@ -899,5 +1349,7 @@ class OutsidePullRequestTest(
     companion object {
         private const val AUTHOR = "teammate"
         private const val REVIEWER = "reviewer"
+        // 병합된 뒤에 남기는 리뷰 결과의 첫머리(VerdictWriter.afterMerge).
+        private const val LATE = "리뷰 결과를 게시하기 전에 병합됐습니다"
     }
 }

@@ -18,4 +18,6 @@ interface ReplyJpaRepository : JpaRepository<ReplyEntity, String> {
     fun findUnsent(since: Instant): List<ReplyEntity>
 
     fun findByIssueNumberAndCreatedAt(issueNumber: Int, createdAt: Instant): List<ReplyEntity>
+
+    fun findByIssueNumberAndCreatedAtGreaterThanEqual(issueNumber: Int, createdAt: Instant): List<ReplyEntity>
 }

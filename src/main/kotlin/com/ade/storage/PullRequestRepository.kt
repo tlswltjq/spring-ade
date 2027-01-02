@@ -65,6 +65,9 @@ class PullRequestRepository(
     // 고치거나 리뷰하려고 기다리는데 이제 할 까닭이 없는 작업. PR이 이미 끝났거나, 밖에서 연 PR을 맡지 않기로 했다.
     fun findNeedlessInQueue(): List<TaskId> = pullRequestJpaRepository.findNeedlessInQueue().map { TaskId(it) }
 
+    // since 뒤에 병합된 PR 가운데 병합 전 리뷰를 한 적이 있는 것. 설정 파일로 등록한 저장소(local)는 리뷰하지 않아 없다.
+    fun findMergedAfterReview(since: Instant): List<PullRequest> = if (mode == AdeMode.LOCAL) emptyList() else pullRequestJpaRepository.findMergedAfterReview(since).map { it.toDomain() }
+
     // GitHub에서 읽으려 한 때를 적는다.
     fun markChecked(id: TaskId, checkedAt: Instant) {
         pullRequestJpaRepository.findById(id.value).orElseThrow().checkedAt = checkedAt

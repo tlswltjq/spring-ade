@@ -100,6 +100,7 @@ agent가 도구를 쓰면 그 둘이 `AgentActions`로 읽어 `ActivityTrail`에
 | `PUSHED`로 남은 작업의 PR 열기, 백업에서 되살린 작업이 연 PR 찾기 | 1분마다 |
 | 열린 PR과 그 CI, 댓글을 읽고 고치기 시작, PR의 리뷰와 병합(`PullRequestTracker`) | 1분마다 |
 | 외부 PR을 찾아 작업을 붙이기(`OutsidePullRequestFinder`) | 1분마다. PR을 리뷰하는 프로젝트만 |
+| 리뷰 결과를 알리기 전에 병합된 PR에 그 결과 남기기(`LateVerdictReporter`) | 1분마다. PR과 병합 뒤 CI를 확인한 다음 |
 | 충돌한 PR을 기준 branch와 견주기(`ConflictComparer`) | 1분마다. 두 commit이 그대로면 다시 견주지 않는다 |
 | 이슈에 댓글로 맡긴 것 접수(`IssueRequestSubmitter`) | 1분마다 |
 | 새 이슈를 분류할 것으로 접수하고 붙이지 못한 라벨 붙이기(`IssueCollector`, `TriageLabeler`). `ade.mode=app`에만, `TriageScheduler`에 있다 | 1분마다 |
@@ -198,6 +199,19 @@ PR을 어디까지 맡을지는 `ReviewMode` 하나(`project_auto_merge.mode`)�
 - 이 기록은 그 변경만 승인한 것이라 리뷰어와 코드를 고칠 agent에 넘기지 않는다(`DecisionWriter`, `TaskInquirer`).
 - 유효한 Approve가 있으면 심층 리뷰를 새로 시작하지 않는다. 사람에게 넘기기 전에 하는 것이다. 이미 시작했으면 그 결과까지 본다. 리뷰어가 고칠 것을 적어도 스스로 고치지 않고 넘긴다. 고치면 최종 결정권자가 보지 않은 코드가 된다.
 - Request changes는 그것을 보고 고친 commit을 더했을 때(`PUSHED`)만 끝난 것으로 본다. 답만 했으면 남아서 병합을 막는다.
+
+판정은 리뷰가 끝난 뒤 열린 PR을 다시 볼 때 알립니다(`AutoMerger`, `OutsidePullRequestReviewer`). 그사이에 사람이 병합하면 `PullRequestTracker`가 그 PR을 더 보지 않으므로, 리뷰 결과는 `LateVerdictReporter`가 따로 남깁니다([#444](https://github.com/tlswltjq/spring-ade/issues/444)).
+
+- 하루 안에 병합된 PR 가운데 병합 전 리뷰가 있는 것을 1분마다 찾습니다(`PullRequestRepository.findMergedAfterReview`). 병합을 알아챈 시점과 리뷰가 끝난 시점 중 늦은 쪽에 남기므로, 리뷰하는 도중에 병합된 PR도 처리합니다. 작업이 리뷰 중이면 끝날 때까지 기다립니다.
+- 판정까지 적은 마지막 리뷰만 남깁니다. 취소했거나 완료하지 못한 리뷰는 제외합니다. 그 뒤에 시작한 리뷰를 완료하지 못했으면 댓글에 그 사실을 함께 적습니다.
+- 이미 알린 리뷰인지는 두 가지로 확인합니다. 판정을 알리는 경로마다 댓글의 id를 만드는 방식이 다르고 id를 정하지 않는 경로도 있어, 댓글의 id로는 구분할 수 없기 때문입니다.
+  - 병합 여부를 물으면서 보여 준 리뷰는 질문의 기록(`inquiry.told`)으로 확인합니다. 질문 댓글은 여러 리뷰를 이어 붙이고 길면 잘라 적으므로 내용으로는 찾지 못할 수 있습니다. 댓글 없이 승인만 기록한 질문은 알린 것으로 보지 않습니다.
+  - 그 밖의 경로는 댓글의 내용으로 확인합니다. 리뷰가 끝난 뒤 그 PR에 등록한 댓글(`reply`) 가운데 리뷰 내용의 앞부분(2,000자까지)을 담은 것이 있으면 알린 것으로 봅니다. CI 취소나 병합 실패처럼 다른 이유로 사람에게 넘기면서 리뷰 내용을 적지 않은 댓글은 알린 것으로 보지 않습니다.
+- 다음 경우에는 남기지 않습니다.
+  - ADE가 병합한 PR(`auto_merge.status`가 `MERGED`)입니다. 사람이 리뷰 결과를 보기 전에 병합한 경우가 아닙니다.
+  - 지금 "리뷰하지 않음"인 프로젝트입니다. 하루 안에 리뷰를 다시 켜면 그때 남깁니다. 설정을 저장한 시각은 기준으로 삼지 않습니다. 자동 병합을 중단할 때 서버도 그 시각을 바꾸므로, 기준으로 삼으면 그전에 병합된 PR의 리뷰 결과를 잃습니다.
+  - 리뷰가 끝난 뒤에 백업에서 복구한 서버입니다. 복구한 DB에는 백업 이후에 등록한 댓글이 없어 이미 알렸는지 확인할 수 없습니다.
+- 댓글은 `Reply.once`로 리뷰마다 한 번만 등록합니다. 글은 `VerdictWriter.afterMerge`에 있습니다. PR 하나를 처리하다 실패해도 나머지 PR은 계속 처리하고, 다음 주기에 다시 시도합니다.
 
 스스로 병합한 뒤는 `MergeWatcher`가 맡는다. `TrackPullRequests`가 PR을 보기 전에 부른다. 사람이 병합한 PR은 [`BaseCiWatcher`](#병합한-뒤의-ci)가 보고, 적기만 한다.
 
@@ -647,6 +661,7 @@ App의 설치는 `InstallationPageController`가 일회용 값(state)을 만들�
 | 서버는 `main`이 아니라 최신 release로 올린다. release는 `main`의 CI가 통과한 뒤 별도의 workflow가 만든다 ([#321](https://github.com/tlswltjq/spring-ade/issues/321)) | 합친 뒤에 깨진 것이 서버에 올라가지 않고, 도는 버전에 이름이 생긴다. CI의 job으로 두면 release를 만들지 못한 것이 `main`의 CI 실패로 보여 ADE가 롤백 PR을 연다 | `main`을 그대로 받기. CI가 도는 동안의 것도 올라간다. 태그 하나를 옮기기. 무엇이 돌았는지 알 수 없다. 병합하면 서버에 저절로 올리기. 도는 작업이 끊길 때를 사람이 고르지 못한다 |
 | 규칙에 맞는 PR은 서버가 병합한다. 저장소마다 맡기고 기본은 리뷰하지 않는다 ([#194](https://github.com/tlswltjq/spring-ade/issues/194)) | 사람이 모든 PR을 읽고 병합하면 사람이 줄의 끝이 된다. 작고 되돌리기 쉬운 것을 맡기고, 위험한 것에 사람의 시간을 쓴다. 기준 branch는 GitHub의 "Update branch"로 합쳐 서버가 commit을 만들지 않는다 | GitHub의 auto-merge. 보호 규칙이 있어야 하고 파일과 AI의 리뷰를 조건으로 쓸 수 없다. merge queue. 개인 저장소에서는 쓸 수 없다. 코드를 쓴 agent가 스스로 리뷰하기. 자기 실수를 다시 놓친다 |
 | ADE가 연 PR과 외부 PR을 한 설정으로 리뷰하고 병합한다. 사람이 병합할 PR도 리뷰를 마친 뒤에 넘긴다 ([#380](https://github.com/tlswltjq/spring-ade/issues/380)) | 누가 만들었든 같은 기준으로 검사한다. 사람은 판정과 이유를 보고 정하고, 고칠 수 있는 문제는 넘기기 전에 고친다 | 설정을 둘로 두기. 외부 PR만 리뷰받고 ADE가 연 PR은 리뷰 없이 넘어가는 조합이 생긴다. 규칙에 걸리면 리뷰하지 않고 바로 넘기기. 비용은 덜 들지만 위험한 변경일수록 리뷰 없이 사람에게 간다 |
+| 리뷰 결과를 알리기 전에 병합된 PR에는 결과를 댓글로 남기기만 한다 ([#444](https://github.com/tlswltjq/spring-ade/issues/444)) | 리뷰한 내용이 GitHub에 남아야 병합한 사람이 지적 사항을 알 수 있다. 병합을 막는 일은 GitHub의 필수 검사가 맡는다([#410](https://github.com/tlswltjq/spring-ade/issues/410)) | 병합을 되돌리거나 지적 사항을 이슈로 자동 등록하기. 사람이 결정한 병합을 ADE가 뒤집게 되고, 잘못된 지적도 이슈로 쌓인다 |
 | 외부 PR은 코드를 고치거나 서버에서 실행하지 않는다 ([#323](https://github.com/tlswltjq/spring-ade/issues/323), [#325](https://github.com/tlswltjq/spring-ade/issues/325)) | 누가 어떤 도구로 만들었든 같은 기준으로 본다. 올린 쪽이 일하고 있는 branch에 서버가 commit을 더하면 서로 덮어쓴다. 남의 코드를 실행하지 않으면 서버를 지킬 것이 줄어든다 | 서버의 검증을 같이 돌리기. 준비 명령과 cache를 남의 코드와 나눠 쓰게 된다. ADE가 스스로 고치기. 누가 고치는 중인지 알 수 없다 |
 | 병합 전 리뷰의 테스트는 서버가 실행하고 결과만 리뷰어에게 넘긴다 ([#274](https://github.com/tlswltjq/spring-ade/issues/274)) | PR의 코드가 자기를 병합할지 정하는 리뷰어를 바꾸지 못한다. 기준 branch를 합친 commit도 병합하기 전에 검증한다 | 리뷰어에게 테스트 명령을 허용하기. 필요한 테스트를 골라 돌릴 수 있지만, 리뷰가 문이 되지 못한다 |
 | 병합 전 리뷰가 고칠 것만 적었으면 코드를 쓴 agent가 한 번 고치고 다시 리뷰받는다 ([#304](https://github.com/tlswltjq/spring-ade/issues/304)) | 빠뜨린 테스트나 놓친 경우까지 사람이 읽고 다시 시키면 사람이 줄의 끝이 된다. 로그인이나 결제, 방향처럼 사람이 정할 것은 그대로 넘긴다 | 통과할 때까지 고치기. 리뷰어를 설득하는 셈이 되고 끝이 없다. 리뷰어가 스스로 고치기. 자기가 고친 것을 자기가 통과시킨다 |

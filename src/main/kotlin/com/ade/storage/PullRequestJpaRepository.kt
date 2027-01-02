@@ -1,5 +1,6 @@
 package com.ade.storage
 
+import java.time.Instant
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 
@@ -26,6 +27,14 @@ interface PullRequestJpaRepository : JpaRepository<PullRequestEntity, String> {
 
     @Query("select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and owner.kind = 'REVIEW' and p.state = 'OPEN' order by p.checked_at, p.opened_at, p.task_id limit :limit", nativeQuery = true)
     fun findOutside(limit: Int): List<PullRequestEntity>
+
+    // 일을 맡는 프로젝트에서 since 뒤에 병합된 PR 가운데 병합 전 리뷰를 한 적이 있는 것. 먼저 병합된 것부터다.
+    @Query(
+        "select p.* from pull_request p join task owner on owner.id = p.task_id where owner.project_id in (${ProjectSql.READY_IDS}) and p.state = 'MERGED' and p.ended_at > :since " +
+            "and exists (select 1 from task_fix f where f.task_id = p.task_id and f.kind = 'MERGE_REVIEW') order by p.ended_at, p.task_id",
+        nativeQuery = true,
+    )
+    fun findMergedAfterReview(since: Instant): List<PullRequestEntity>
 
     @Query(
         "select p.task_id from pull_request p join task t on t.id = p.task_id left join project_auto_merge rule on rule.project_id = t.project_id " +

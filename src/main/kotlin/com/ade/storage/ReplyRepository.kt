@@ -40,6 +40,10 @@ class ReplyRepository(
     fun findQuestion(question: Inquiry): Reply? =
         question.issueNumber?.let { replyJpaRepository.findByIssueNumberAndCreatedAt(it, question.askedAt) }.orEmpty().map(::toReply).let { found -> found.find { it.sentAt != null } ?: found.firstOrNull() }
 
+    // 그 이슈나 PR에 since부터 달았거나 달려고 적어 둔 댓글. 순서는 정해져 있지 않다.
+    fun findAll(repository: RepositoryRef, number: Int, since: Instant): List<Reply> =
+        replyJpaRepository.findByIssueNumberAndCreatedAtGreaterThanEqual(number, since).map(::toReply).filter { it.repository.key == repository.key }
+
     // since 뒤에 적었거나 열린 질문을 알리는 것 가운데 아직 달지 않은 것. 적은 차례대로다.
     fun findUnsent(since: Instant): List<Reply> = replyJpaRepository.findUnsent(since)
         .map(::toReply)
