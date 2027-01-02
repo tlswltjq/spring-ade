@@ -35,6 +35,10 @@ ade status
 [[ $(ade queue 2>&1 || true) == *"sudo ade ui에서 확인합니다."* ]] || fail "로그인이 없는 서버에서 대기열 명령이 화면을 안내하지 않았다"
 # 로그인이 있는 서버의 설정이면 DB를 읽는다. 환경 변수로 준 설정은 파일보다 먼저다. 등록한 프로젝트가 없어 비어 있다.
 [[ $(ADE_MODE=app ade queue) == "실행 중 0건, 대기 중 0건"$'\n'"대기 중이거나 실행 중인 일이 없습니다." ]] || fail "대기열 명령이 DB를 읽지 못했다"
+# 할 일 조회도 같은 방식이다. 화면이 할 일을 읽는 코드를 DB 연결과 함께 실행한다.
+! ade inbox > /dev/null 2>&1 || fail "로그인이 없는 서버에서 할 일 명령이 성공했다"
+[[ $(ade inbox 2>&1 || true) == *"sudo ade ui에서 확인합니다."* ]] || fail "로그인이 없는 서버에서 할 일 명령이 화면을 안내하지 않았다"
+[[ $(ADE_MODE=app ade inbox) == "할 일 0건"$'\n'"답할 질문, 검토할 제안과 PR, 멈춘 작업이 없습니다." ]] || fail "할 일 명령이 DB를 읽지 못했다"
 
 # 밖에서 닿는 port가 없어야 한다. ADE가 여는 것은 서버와 DB뿐이다.
 listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')
@@ -99,6 +103,7 @@ echo "$backup" > /home/ade/backups/restoring
 systemctl stop ade
 ! ade start || fail "기록이 일부만 있을 수 있는데 서버가 켜졌다"
 [[ $(ade queue 2>&1 || true) == "기록을 되살리다 멈췄습니다. sudo ade restore를 끝까지 합니다." ]] || fail "기록이 일부만 있을 수 있는데 대기열을 읽었다"
+[[ $(ade inbox 2>&1 || true) == "기록을 되살리다 멈췄습니다. sudo ade restore를 끝까지 합니다." ]] || fail "기록이 일부만 있을 수 있는데 할 일을 읽었다"
 systemctl start ade
 [[ $(systemctl is-active ade) != active ]] || fail "systemd가 서버를 켰다"
 echo y | ade restore

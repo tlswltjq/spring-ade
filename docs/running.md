@@ -187,7 +187,7 @@ rm -rf ~/.ade ade-local.yml
 5. 서버를 켜고 1번의 주소를 열어 로그인한다. 로그인은 서버의 memory에만 있어, 서버를 다시 켜면 다시 로그인한다.
 6. 화면에서 차례로 한다. 에이전트는 서버가 켜지면서 [등록해 둔다](guide.md#기본-에이전트). **프로젝트**의 "저장소 가져오기"에서 App을 설치하고 저장소 하나를 고른다. 서버가 저장소를 읽어 채운 설정을 보고 "시작"을 누른다. 검증이 한 번 통과하면 저절로 일을 맡을 수 있게 된다. 그다음 **이슈**에서 "작업 시작"을 누른다. 처음에는 작은 이슈 하나로 해 본다.
 
-이 컴퓨터에서만 써 보려면 `base-url`을 `http://localhost:8080`으로 적고 그 주소로 연다. `127.0.0.1`로는 열리지 않는다. `curl`로 부르는 API와 `sudo ade ui`도 로그인하지 않아 되지 않는다. 작업 대기열은 로그인 없이 `sudo ade queue`로 조회합니다.
+이 컴퓨터에서만 써 보려면 `base-url`을 `http://localhost:8080`으로 적고 그 주소로 연다. `127.0.0.1`로는 열리지 않는다. `curl`로 부르는 API와 `sudo ade ui`도 로그인하지 않아 되지 않는다. 작업 대기열은 로그인 없이 `sudo ade queue`로, 사람을 기다리는 할 일은 `sudo ade inbox`로 조회합니다.
 
 ## 서버에 설치해 두기
 
@@ -209,6 +209,7 @@ sudo ade setup
 | --- | --- |
 | 버전, 상태, 자원의 한도 | `sudo ade status` |
 | 대기 중이거나 실행 중인 작업 | `sudo ade queue`. 화면의 [작업 대기열과 실행 현황](guide.md#화면)과 같은 내용을 로그인 없이 조회합니다. 로그인이 있는 서버(`ade.mode=app`)에서만 지원합니다 |
+| 사람의 답이나 확인을 기다리는 할 일 | `sudo ade inbox`. 화면의 [할 일](guide.md#화면)과 같은 내용(답할 질문, 검토할 제안과 PR, 실패한 작업, 멈춘 프로젝트)을 로그인 없이 조회합니다. 조회만 합니다. 로그인이 있는 서버(`ade.mode=app`)에서만 지원합니다 |
 | 로그 | `sudo ade logs` |
 | 저장소를 더하거나 token을 바꾸기 | `sudo ade edit`로 고치고 `sudo ade check`, `sudo ade restart` |
 | ChatGPT 구독으로 Codex를 쓰려고 로그인하기 | `sudo ade codex-login`([ChatGPT 구독으로 Codex 실행하기](guide.md#chatgpt-구독으로-codex-실행하기)). 로그인이 끝났다는 실패가 나오면 다시 한다 |

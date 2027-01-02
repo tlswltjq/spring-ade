@@ -170,6 +170,14 @@ class LayerRulesTest {
     }
 
     @Test
+    @DisplayName("따로 실행하는 프로그램(preflight, cli)의 class는 서버가 bean으로 찾지 않는다 (@Component 계열과 @Configuration을 붙이지 않는다)")
+    fun separateProgramsHoldNoServerBeans() {
+        noClasses().that().resideInAnyPackage(PREFLIGHT, CLI)
+            .should().beAnnotatedWith(Component::class.java).orShould().beMetaAnnotatedWith(Component::class.java)
+            .check(classes)
+    }
+
+    @Test
     @DisplayName("Micrometer는 storage에서만 쓴다 (지표의 이름과 형식은 RunMetrics의 구현만 안다)")
     fun metricsLibraryStaysInDataAccess() {
         noClasses().that().resideOutsideOfPackage(STORAGE)

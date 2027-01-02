@@ -28,6 +28,7 @@ sudo ade check     설정, Docker, GitHub 권한을 점검한다. 돈도 한도�
 sudo ade security audit owner/repo [--token]  GitHub와 ADE의 보안 설정을 조회합니다
 sudo ade status    버전, 서버와 자원의 상태
 sudo ade queue     대기 중이거나 실행 중인 작업을 조회합니다. 화면에 로그인하지 않아도 됩니다
+sudo ade inbox     사람의 답이나 확인을 기다리는 할 일을 조회합니다. 화면에 로그인하지 않아도 됩니다
 sudo ade ui        현황 화면을 이 창에서 연다. 화살표와 Enter로 움직이고 q로 나온다
 sudo ade logs      서버의 로그. Ctrl+C로 나온다
 sudo ade edit      설정(ade-local.yml)을 고친다. 고친 뒤에 restart를 한다
@@ -563,14 +564,16 @@ status() {
 }
 
 # 설치한 서버의 jar에 든 조회 프로그램(com.ade.cli)을 실행한다. 서버를 거치지 않고 DB를 읽기만 하므로 로그인이 필요 없고 서버가 꺼져 있어도 된다.
-# 쿼리와 문구는 화면의 작업 대기열과 같다. 설정은 서버처럼 이 폴더의 ade-local.yml에서 읽는다.
-queue() {
+# 쿼리와 문구는 화면의 작업 대기열, 할 일과 같다. 설정은 서버처럼 이 폴더의 ade-local.yml에서 읽는다. 첫 인자는 실행할 프로그램이다.
+look() {
+    local program=$1
+    shift
     # 그동안 DB에는 기록이 일부만 있고, jar가 이 명령이 없는 버전일 수 있다.
     no_rollback_left
     no_restore_left
     [[ -f $CONFIG ]] || fail "아직 설정이 없습니다. sudo ade setup을 실행합니다."
     [[ -f $HOME_DIR/server.jar ]] || fail "설치한 서버가 없습니다. sudo ade update를 실행합니다."
-    as_ade "$(java_home)/bin/java" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Dloader.main=com.ade.cli.QueueKt \
+    as_ade "$(java_home)/bin/java" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Dloader.main="com.ade.cli.$program" \
         -cp "$HOME_DIR/server.jar" org.springframework.boot.loader.launch.PropertiesLauncher "$@"
 }
 
@@ -600,7 +603,7 @@ EOF
 }
 
 case ${1:-} in
-    setup | check | security | status | queue | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
+    setup | check | security | status | queue | inbox | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
     *) usage; exit 0 ;;
 esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
@@ -617,7 +620,8 @@ case $1 in
         exec /usr/bin/python3 -I -B /usr/local/lib/ade-security-audit.py "$@"
         ;;
     status) status ;;
-    queue) shift; queue "$@" ;;
+    queue) shift; look QueueKt "$@" ;;
+    inbox) shift; look InboxKt "$@" ;;
     ui) as_ade w3m "$URL/ui/tasks" ;;
     logs) journalctl -u ade -n 100 -f ;;
     edit) as_ade nano ade-local.yml ;;
