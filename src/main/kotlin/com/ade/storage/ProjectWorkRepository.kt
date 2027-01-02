@@ -11,6 +11,9 @@ import com.ade.domain.TaskId
 import com.ade.domain.TaskStage
 import com.ade.domain.TaskStatus
 import com.ade.domain.UndecidedAnalysis
+import com.ade.domain.QueueEntry
+import com.ade.domain.QueueKind
+import com.ade.domain.WorkQueue
 import com.ade.domain.WorkspaceId
 import java.sql.ResultSet
 import java.time.Instant
@@ -23,6 +26,44 @@ import org.springframework.stereotype.Repository
 class ProjectWorkRepository(
     private val jdbcClient: JdbcClient,
 ) {
+    // 각 원본에서 조회할 프로젝트를 먼저 제한한다. 현재 회차만 연결해 리뷰와 상위 작업을 한 번만 센다.
+    fun readQueue(ids: List<ProjectId>, page: Int): WorkQueue {
+        if (ids.isEmpty()) return WorkQueue(emptyList(), page, 0, 0)
+        val rows = jdbcClient.sql(
+            """
+            with work_items as (
+              select id, project_id, issue_number, 'TRIAGE' as kind, null as pr_number,
+                     status = 'RUNNING' as running, created_at, next_attempt_at
+              from issue_triage where project_id in (:ids) and status in ('WAITING', 'RUNNING')
+              union all
+              select id, project_id, issue_number, 'ANALYSIS', null, status = 'RUNNING', created_at, null
+              from analysis where project_id in (:ids) and status in ('QUEUED', 'RUNNING')
+              union all
+              select t.id, t.project_id, t.issue_number,
+                     case when f.kind = 'MERGE_REVIEW' then 'REVIEW' when t.fix_number > 0 then 'FIX' else t.kind end,
+                     pr.pr_number, t.status = 'RUNNING', coalesce(f.created_at, t.created_at), null
+              from task t
+              left join task_fix f on f.task_id = t.id and f.fix_number = t.fix_number
+              left join pull_request pr on pr.task_id = t.id
+              where t.project_id in (:ids) and t.status in ('QUEUED', 'RUNNING')
+            )
+            select w.*, g.full_name, sum(w.running) over () as running_count, count(*) over () as total
+            from work_items w join project p on p.id = w.project_id join github_repository g on g.id = p.repository_id
+            order by w.running desc, w.created_at, w.id limit :size offset :offset
+            """.trimIndent(),
+        ).param("ids", ids.map { it.value }).param("size", WorkQueue.SIZE).param("offset", page.toLong() * WorkQueue.SIZE)
+            .query { row, _ ->
+                val entry = QueueEntry(
+                    row.getString("id"), ProjectId(row.getString("project_id")), row.getString("full_name"),
+                    QueueKind.valueOf(row.getString("kind")), row.getInt("issue_number"), row.getInt("pr_number").takeIf { it > 0 },
+                    row.getBoolean("running"), row.getTimestamp("created_at").toInstant(), row.getTimestamp("next_attempt_at")?.toInstant(),
+                )
+                Triple(entry, row.getLong("running_count"), row.getLong("total"))
+            }.list()
+        val running = rows.firstOrNull()?.second ?: 0L
+        return WorkQueue(rows.map { it.first }, page, running, (rows.firstOrNull()?.third ?: 0L) - running)
+    }
+
     fun countStages(ids: List<ProjectId>): Map<ProjectId, Map<TaskStage, Int>> {
         if (ids.isEmpty()) return emptyMap()
         val names: List<String> = ids.map { it.value }

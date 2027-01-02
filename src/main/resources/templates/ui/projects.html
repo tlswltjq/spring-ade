@@ -5,7 +5,7 @@
 <main>
   <div class="title">
     <h1>프로젝트</h1>
-    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a id="import" class="button" href="/ui/projects/import"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 저장소 가져오기</a></div>
+    <div class="actions" th:unless="${page.projects.isEmpty() and page.archived.isEmpty()}"><a class="button" href="/ui/projects/queue">작업 대기열과 실행 현황</a> <a id="import" class="button" href="/ui/projects/import"><svg class="icon" aria-hidden="true"><use href="/ui/icons.svg#plus"/></svg> 저장소 가져오기</a></div>
   </div>
 
   <section class="empty" th:if="${page.projects.isEmpty() and page.archived.isEmpty()}">

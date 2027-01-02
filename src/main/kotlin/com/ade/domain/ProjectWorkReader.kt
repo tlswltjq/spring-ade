@@ -29,6 +29,9 @@ class ProjectWorkReader(
     private val filedIssueRepository: FiledIssueRepository,
     private val clock: Clock,
 ) {
+    fun readQueue(projects: List<Project>, page: Int): WorkQueue =
+        projectWorkRepository.readQueue(projects.filter { it.state != ProjectState.ARCHIVED }.map { it.id }, page)
+
     fun summarize(projects: List<Project>): List<ProjectSummary> {
         val ids: List<ProjectId> = projects.map { it.id }
         val counts: Map<ProjectId, Map<TaskStage, Int>> = projectWorkRepository.countStages(ids)

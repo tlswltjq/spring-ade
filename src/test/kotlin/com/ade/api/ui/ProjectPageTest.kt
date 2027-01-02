@@ -83,7 +83,7 @@ class ProjectPageTest(
     // 같은 DB를 쓰는 다른 테스트를 위해 끝난 뒤에도 지운다.
     @AfterEach
     fun clean() {
-        listOf("submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "filed_issue", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
+        listOf("issue_triage", "submission_key", "analysis_question", "analysis_proposal", "analysis", "pull_request", "auto_merge", "task_fix", "task_prior", "task", "issue_title", "filed_issue", "agent_version", "agent").forEach { jdbcClient.sql("delete from $it").update() }
     }
 
     @BeforeEach
@@ -92,6 +92,48 @@ class ProjectPageTest(
         clean()
         viewer = projects.viewer()
         login.viewer = viewer
+    }
+
+    @Test
+    @DisplayName("대기열은 분류와 분석, 구현, 현재 리뷰를 작업 공간 안에서 한 번씩 센다")
+    fun showsWorkQueue() {
+        registerAgent.execute(testAnalyst())
+        val shop = projects.create(viewer, name = "octo/shop")
+        val blog = projects.create(viewer, name = "octo/blog")
+        val path = "/ui/projects/queue"
+        assertTrue(path in client.get("/ui/projects").html)
+        assertTrue("대기 중이거나 실행 중인 일이 없습니다" in client.get(path).text)
+        projects.insertTask(projects.create(projects.viewer()), "RUNNING", 9)
+        projects.insertTask(projects.create(viewer, ProjectState.ARCHIVED), "QUEUED", 10)
+        projects.insertTask(shop, "FAILED", 6)
+        projects.insertTask(shop, "QUEUED", 1)
+        val task = projects.insertTask(blog, "RUNNING", 2)
+        pullRequest(task, 20, "OPEN")
+        jdbcClient.sql("update task set fix_number = 1 where id = ?").param(task).update()
+        jdbcClient.sql("insert into task_fix (task_id, fix_number, kind, head_commit, reviewer, created_at) values (?, 1, 'MERGE_REVIEW', 'c1', 'reviewer', now(6))").param(task).update()
+        jdbcClient.sql("insert into analysis (id, repo, project_id, issue_number, agent_name, status, created_at) values ('ana_queue', 'octo/shop', ?, 3, 'analyst', 'RUNNING', now(6))").param(shop.id.value).update()
+        jdbcClient.sql("insert into issue_triage (id, project_id, repo, issue_number, author, trusted, status, created_at, next_attempt_at) values ('tri_queue', ?, 'octo/blog', 4, 'owner', true, 'WAITING', now(6), now(6) + interval 1 day)").param(blog.id.value).update()
+
+        val page = client.get(path)
+        listOf("실행 중 2건", "대기 중 2건", "분류 · 이슈 #4", "재시도 가능", "분석 · 이슈 #3", "구현 · 이슈 #1", "병합 전 리뷰 · PR #20").forEach {
+            assertTrue(it in page.text, page.text)
+        }
+        assertTrue("/ui/tasks/$task" in page.html)
+        assertTrue("/ui/projects/${blog.id.value}/issues/4" in page.html)
+        assertTrue("/ui/analyses/ana_queue" in page.html)
+    }
+
+    @Test
+    @DisplayName("대기열을 나눠 봐도 전체 수가 같고 없는 쪽은 첫 쪽으로 돌아간다")
+    fun pagesWorkQueue() {
+        val shop = projects.create(viewer)
+        repeat(31) { projects.insertTask(shop, "QUEUED", it + 1) }
+        val path = "/ui/projects/queue"
+        assertTrue("page=2" in client.get(path).html)
+        val second = client.get("$path?page=2")
+        assertTrue("대기 중 31건" in second.text, second.text)
+        assertEquals(1, Regex("구현 · 이슈").findAll(second.text).count())
+        assertTrue("page=2" in client.get("$path?page=3").html)
     }
 
     @Test
