@@ -98,6 +98,7 @@ echo y | ade restore
 echo "$backup" > /home/ade/backups/restoring
 systemctl stop ade
 ! ade start || fail "기록이 일부만 있을 수 있는데 서버가 켜졌다"
+[[ $(ade queue 2>&1 || true) == "기록을 되살리다 멈췄습니다. sudo ade restore를 끝까지 합니다." ]] || fail "기록이 일부만 있을 수 있는데 대기열을 읽었다"
 systemctl start ade
 [[ $(systemctl is-active ade) != active ]] || fail "systemd가 서버를 켰다"
 echo y | ade restore

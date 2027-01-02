@@ -16,13 +16,14 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.ZoneId
 import java.util.Properties
+import javax.sql.DataSource
 import kotlin.system.exitProcess
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.CannotGetJdbcConnectionException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.util.PlaceholderResolutionException
 import tools.jackson.databind.json.JsonMapper
 import ch.qos.logback.classic.Level as LogLevel
 
@@ -49,23 +50,25 @@ class QueueCommand(
         if (settings.properties.mode != AdeMode.APP) {
             return refuse("로그인이 없는 서버(ade.mode=local)에는 프로젝트별 작업 대기열이 없습니다. 작업 현황은 sudo ade ui에서 확인합니다.")
         }
-        val url: String = settings.environment.getProperty("spring.datasource.url")?.ifBlank { null }
-            ?: return refuse("DB의 주소가 없습니다. sudo ade check로 설정을 확인합니다.")
         // 화면처럼 없는 쪽을 요청하면 첫 쪽을 보여 준다. 끝을 넘은 쪽에서는 전체 건수도 읽히지 않아, 빈 쪽을 그대로 보이면 일이 하나도 없는 것으로 읽힌다.
+        // 어떤 오류든 설명은 출력하지 않는다. 설정에 적은 값이나 쿼리, 접속 주소가 들어 있다.
         val page: WorkQueuePage = try {
-            readShownPage(number, { it.rows.isEmpty() }) { read(url, it) }
+            val database: DataSource = connect() ?: return refuse("DB의 주소가 없습니다. sudo ade check로 설정을 확인합니다.")
+            readShownPage(number, { it.rows.isEmpty() }) { read(database, it) }
+        } catch (e: PlaceholderResolutionException) {
+            return refuse("DB 접속 정보에 적은 \${...}를 풀지 못했습니다. 가리키는 이름이 있는지 sudo ade edit로 확인합니다.")
         } catch (e: CannotGetJdbcConnectionException) {
             return refuse("DB에 연결하지 못했습니다. sudo ade check로 원인을 확인합니다.")
-        } catch (e: DataAccessException) {
-            // 오류의 설명에는 쿼리와 접속 주소가 들어 있어 종류만 적는다.
+        } catch (e: RuntimeException) {
             return refuse("대기열을 읽지 못했습니다(${e.javaClass.simpleName}). 서버를 한 번도 켜지 않았거나 DB가 이 버전과 맞지 않을 수 있습니다. sudo ade check와 sudo ade logs로 확인합니다.")
         }
         print(page, number)
         return 0
     }
 
-    // 화면은 로그인한 사람의 작업 공간만 보여 주지만, 여기서는 모든 작업 공간을 읽는다. 이 명령을 실행하는 사람은 이미 DB를 읽을 수 있다.
-    private fun read(url: String, index: Int): WorkQueuePage {
+    // 서버와 같은 접속 정보. 주소가 없으면 null이다.
+    private fun connect(): DataSource? {
+        val url: String = settings.environment.getProperty("spring.datasource.url")?.ifBlank { null } ?: return null
         val login = Properties().apply {
             settings.environment.getProperty("spring.datasource.username")?.let { setProperty("user", it) }
             settings.environment.getProperty("spring.datasource.password")?.let { setProperty("password", it) }
@@ -73,7 +76,12 @@ class QueueCommand(
             setProperty("connectTimeout", "5000")
             setProperty("socketTimeout", "10000")
         }
-        val jdbcClient: JdbcClient = JdbcClient.create(DriverManagerDataSource(url, login))
+        return DriverManagerDataSource(url, login)
+    }
+
+    // 화면은 로그인한 사람의 작업 공간만 보여 주지만, 여기서는 모든 작업 공간을 읽는다. 이 명령을 실행하는 사람은 이미 DB를 읽을 수 있다.
+    private fun read(database: DataSource, index: Int): WorkQueuePage {
+        val jdbcClient: JdbcClient = JdbcClient.create(database)
         val projects: List<Project> = ProjectRepository(jdbcClient, JsonMapper()).findAll()
         return WorkQueuePage(ProjectWorkRepository(jdbcClient).readQueue(WorkQueue.projectsOf(projects), index), Times(clock))
     }

@@ -137,6 +137,11 @@ class QueueCommandTest(
         assertEquals(Printed(1, "", "DB의 주소가 없습니다. sudo ade check로 설정을 확인합니다.\n"), run(settings = settings(url = "")))
         assertEquals(Printed(1, "", "DB에 연결하지 못했습니다. sudo ade check로 원인을 확인합니다.\n"), run(settings = settings(url = "jdbc:mysql://127.0.0.1:1/ade")))
 
+        // 풀지 못한 ${...}의 오류에는 그 설정의 값이 통째로 들어 있다. 주소에 적은 비밀번호도 출력하지 않는다.
+        val unresolved = "DB 접속 정보에 적은 \${...}를 풀지 못했습니다. 가리키는 이름이 있는지 sudo ade edit로 확인합니다.\n"
+        assertEquals(Printed(1, "", unresolved), run(settings = settings(url = "jdbc:mysql://ade:UrlPassword@\${NO_SUCH_DB_HOST}:3306/ade")))
+        assertEquals(Printed(1, "", unresolved), run(settings = settings(username = "ade-\${NO_SUCH_DB_USER}")))
+
         // 서버를 한 번도 켜지 않아 table이 없는 DB.
         JdbcClient.create(DriverManagerDataSource(mysql.jdbcUrl, "root", mysql.password)).sql("create database if not exists empty_cli").update()
         val empty: Printed = run(settings = settings(url = mysql.jdbcUrl.replace("/${mysql.databaseName}", "/empty_cli"), username = "root"))
