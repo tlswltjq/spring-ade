@@ -6,6 +6,9 @@ import java.time.Instant
 class WorkQueue(val entries: List<QueueEntry>, val page: Int, val running: Long, val waiting: Long) {
     companion object {
         const val SIZE = 30
+
+        // 대기열에 포함할 프로젝트. 보관한 프로젝트의 일은 실행하지 않으므로 제외한다. 화면과 ade queue 명령(cli)이 함께 쓴다.
+        fun projectsOf(projects: List<Project>): List<ProjectId> = projects.filter { it.state != ProjectState.ARCHIVED }.map { it.id }
     }
 }
 

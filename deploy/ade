@@ -27,6 +27,7 @@ sudo ade setup     저장소와 token을 묻고, 점검하고, 서버를 켠다
 sudo ade check     설정, Docker, GitHub 권한을 점검한다. 돈도 한도도 쓰지 않는다
 sudo ade security audit owner/repo [--token]  GitHub와 ADE의 보안 설정을 조회합니다
 sudo ade status    버전, 서버와 자원의 상태
+sudo ade queue     대기 중이거나 실행 중인 작업을 조회합니다. 화면에 로그인하지 않아도 됩니다
 sudo ade ui        현황 화면을 이 창에서 연다. 화살표와 Enter로 움직이고 q로 나온다
 sudo ade logs      서버의 로그. Ctrl+C로 나온다
 sudo ade edit      설정(ade-local.yml)을 고친다. 고친 뒤에 restart를 한다
@@ -452,9 +453,12 @@ swap() {
     if [[ -f $CONFIG ]]; then start start; fi
 }
 
+# 이 서버의 기본 Java가 21이 아닐 수 있어 경로를 정해 쓴다.
+java_home() { echo "/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)"; }
+
 # 지금 받아 둔 저장소의 것으로 이 명령과 systemd의 설정을 넣는다.
 install_files() {
-    sed "s#@JAVA_HOME@#/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)#" deploy/ade.service > /etc/systemd/system/ade.service
+    sed "s#@JAVA_HOME@#$(java_home)#" deploy/ade.service > /etc/systemd/system/ade.service
     # 롤백 대상 버전에 진단 기능이 없을 수도 있습니다.
     if [[ -f deploy/security_audit.py ]]; then
         install -D -m 700 deploy/security_audit.py /usr/local/lib/ade-security-audit.py
@@ -558,6 +562,15 @@ status() {
     fi
 }
 
+# 설치한 서버의 jar에 든 조회 프로그램(com.ade.cli)을 실행한다. 서버를 거치지 않고 DB를 읽기만 하므로 로그인이 필요 없고 서버가 꺼져 있어도 된다.
+# 쿼리와 문구는 화면의 작업 대기열과 같다. 설정은 서버처럼 이 폴더의 ade-local.yml에서 읽는다.
+queue() {
+    [[ -f $CONFIG ]] || fail "아직 설정이 없습니다. sudo ade setup을 실행합니다."
+    [[ -f $HOME_DIR/server.jar ]] || fail "설치한 서버가 없습니다. sudo ade update를 실행합니다."
+    as_ade "$(java_home)/bin/java" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Dloader.main=com.ade.cli.QueueKt \
+        -cp "$HOME_DIR/server.jar" org.springframework.boot.loader.launch.PropertiesLauncher "$@"
+}
+
 # 서버를 실행하는 사용자(ade)로, 저장소도 작업도 없는 container에서 Codex CLI의 로그인을 실행한다. token은 화면에 나오지 않고 로그인 폴더의 파일에만 남는다.
 codex_login() {
     install -d -m 700 -o ade -g ade "$CODEX_LOGIN"
@@ -584,7 +597,7 @@ EOF
 }
 
 case ${1:-} in
-    setup | check | security | status | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
+    setup | check | security | status | queue | ui | logs | edit | codex-login | start | stop | restart | update | swap | rollback | backup | restore) ;;
     *) usage; exit 0 ;;
 esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
@@ -601,6 +614,7 @@ case $1 in
         exec /usr/bin/python3 -I -B /usr/local/lib/ade-security-audit.py "$@"
         ;;
     status) status ;;
+    queue) shift; queue "$@" ;;
     ui) as_ade w3m "$URL/ui/tasks" ;;
     logs) journalctl -u ade -n 100 -f ;;
     edit) as_ade nano ade-local.yml ;;

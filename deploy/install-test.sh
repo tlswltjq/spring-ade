@@ -30,6 +30,12 @@ ade status
 [[ $(stat -c '%a %U' /usr/local/lib/ade-security-audit.py) == "700 root" ]] || fail "진단 명령 권한 오류"
 [[ $(ade security audit invalid 2>&1 || true) == *"사용법은 sudo ade security audit"* ]] || fail "진단 명령 설치 오류"
 
+# 대기열 조회는 서버를 거치지 않고 설치한 jar와 설정, DB로 실행한다. 로그인이 없는 서버에서는 화면을 안내하고 실패로 끝난다.
+! ade queue > /dev/null 2>&1 || fail "로그인이 없는 서버에서 대기열 명령이 성공했다"
+[[ $(ade queue 2>&1 || true) == *"sudo ade ui에서 확인합니다."* ]] || fail "로그인이 없는 서버에서 대기열 명령이 화면을 안내하지 않았다"
+# 로그인이 있는 서버의 설정이면 DB를 읽는다. 환경 변수로 준 설정은 파일보다 먼저다. 등록한 프로젝트가 없어 비어 있다.
+[[ $(ADE_MODE=app ade queue) == "실행 중 0건, 대기 중 0건"$'\n'"대기 중이거나 실행 중인 일이 없습니다." ]] || fail "대기열 명령이 DB를 읽지 못했다"
+
 # 밖에서 닿는 port가 없어야 한다. ADE가 여는 것은 서버와 DB뿐이다.
 listening=$(ss -Hltn '( sport = :8080 or sport = :3307 )')
 [[ $(wc -l <<< "$listening") -eq 2 ]] || fail "듣는 port가 다르다: $listening"
