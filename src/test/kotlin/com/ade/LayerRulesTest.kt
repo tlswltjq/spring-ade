@@ -154,10 +154,18 @@ class LayerRulesTest {
     }
 
     @Test
-    @DisplayName("서버는 점검 프로그램(preflight)을 참조하지 않는다")
-    fun serverDoesNotUsePreflight() {
-        noClasses().that().resideOutsideOfPackage(PREFLIGHT)
-            .should().dependOnClassesThat().resideInAPackage(PREFLIGHT)
+    @DisplayName("서버는 따로 실행하는 프로그램(preflight, cli)을 참조하지 않는다")
+    fun serverDoesNotUseSeparatePrograms() {
+        noClasses().that().resideOutsideOfPackages(PREFLIGHT, CLI)
+            .should().dependOnClassesThat().resideInAnyPackage(PREFLIGHT, CLI)
+            .check(classes)
+    }
+
+    @Test
+    @DisplayName("점검 프로그램(preflight)은 ade 명령의 프로그램(cli)을 참조하지 않는다")
+    fun preflightDoesNotUseCli() {
+        noClasses().that().resideInAPackage(PREFLIGHT)
+            .should().dependOnClassesThat().resideInAPackage(CLI)
             .check(classes)
     }
 
@@ -208,6 +216,7 @@ class LayerRulesTest {
         private const val DOMAIN = "com.ade.domain.."
         private const val STORAGE = "com.ade.storage.."
         private const val PREFLIGHT = "com.ade.preflight.."
+        private const val CLI = "com.ade.cli.."
 
         private val BUSINESS: DescribedPredicate<JavaClass> =
             resideInAPackage(APPLICATION).`as`("Business(application 패키지)")

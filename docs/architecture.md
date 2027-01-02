@@ -629,6 +629,7 @@ stateDiagram-v2
 | `domain` | 단계마다의 규칙과 값, 바깥을 부르는 interface |
 | `storage` | DB, Docker, git, GitHub, 모델 API. DB는 `domain`이 Repository class를 바로 쓰고, 나머지는 `domain`에 있는 interface의 구현이다 |
 | `preflight` | 서버를 켜기 전에 따로 돌리는 점검. 서버는 이 폴더를 참조하지 않는다 |
+| `cli` | 서버에 설치한 `ade` 명령이 실행하는 프로그램입니다. 지금은 작업 대기열 조회(`sudo ade queue`)가 있습니다. 서버를 거치지 않고 DB를 읽기만 하며, 화면과 같은 쿼리(`storage`)와 문구(`api/ui`)를 씁니다. 서버는 이 폴더를 참조하지 않습니다 |
 
 위에서 아래로만, 건너뛰지 않고 참조한다. `api`는 `application`만 부른다. 값과 예외(`Task`, `AgentProfile` 등)는 `domain`에 있고 어디서나 쓴다. `LayerRulesTest`가 어긴 것을 찾는다. 설정은 `AdeProperties`가 읽고, `AdeConfiguration`이 `domain`의 값으로 바꾼다.
 

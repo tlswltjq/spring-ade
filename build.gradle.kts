@@ -107,7 +107,7 @@ tasks.withType<Test> {
     })
 }
 
-// main이 둘이다(서버와 preflight). 서버를 실행하고 jar로 묶을 때 쓸 것을 정한다.
+// main이 셋이다(서버, preflight, ade 명령이 실행하는 cli). 서버를 실행하고 jar로 묶을 때 쓸 것을 정한다.
 springBoot {
     mainClass = "com.ade.AdeApplicationKt"
 }
