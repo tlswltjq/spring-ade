@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" th:replace="~{ui/layout :: page('작업 대기열과 실행 현황', true, ~{::main})}">
+<body>
+<!--/*@thymesVar id="page" type="com.ade.api.ui.WorkQueuePage"*/-->
+<main>
+  <a href="/ui/projects">프로젝트</a>
+  <h1>작업 대기열과 실행 현황</h1>
+  <ul class="totals">
+    <li><span>실행 중</span> <strong th:text="|${page.running}건|">1건</strong></li>
+    <li><span>대기 중</span> <strong th:text="|${page.waiting}건|">2건</strong></li>
+  </ul>
+  <p>실행 중인 일을 먼저 보여 줍니다. 같은 상태에서는 접수한 순서로 표시하며 실제 실행 순서는 달라질 수 있습니다.</p>
+  <p class="empty" th:if="${page.rows.isEmpty()}">대기 중이거나 실행 중인 일이 없습니다.</p>
+  <table class="tasks" th:unless="${page.rows.isEmpty()}">
+    <thead><tr><th scope="col">작업</th><th scope="col">프로젝트</th><th scope="col">상태</th><th scope="col">접수</th></tr></thead>
+    <tbody>
+      <tr th:each="row : ${page.rows}">
+        <td><a th:href="${row.href}" th:text="|${row.kind} · ${row.target}|">분류 · 이슈 #1</a></td>
+        <td class="project" th:text="${row.repo}">octo/shop</td>
+        <td class="state"><span class="badge" th:text="${row.status}">대기 중</span>
+          <span th:if="${row.retry != null}" th:text="|${row.retry} 이후 재시도 가능|"></span>
+        </td>
+        <td class="when"><span class="when-stacked">접수</span> <time th:title="${row.created.full}" th:text="${row.created.text}">방금</time></td>
+      </tr>
+    </tbody>
+  </table>
+  <nav class="pages" aria-label="페이지" th:if="${page.number > 1 or page.hasNext}">
+    <a id="previous" th:if="${page.number > 1}" th:href="@{/ui/projects/queue(page=${page.number - 1})}">이전</a>
+    <a id="next" th:if="${page.hasNext}" th:href="@{/ui/projects/queue(page=${page.number + 1})}">다음</a>
+  </nav>
+</main>
+</body>
+</html>

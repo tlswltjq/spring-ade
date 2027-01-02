@@ -7,6 +7,7 @@ import com.ade.application.GetProjectIssue
 import com.ade.application.GetProjectIssues
 import com.ade.application.GetProjectPullRequests
 import com.ade.application.GetProjectTasks
+import com.ade.application.GetWorkQueue
 import com.ade.application.RegisterIssue
 import com.ade.application.SubmitProjectAnalysis
 import com.ade.application.SubmitProjectTask
@@ -38,10 +39,18 @@ class ProjectWorkPageController(
     private val getProjectPullRequests: GetProjectPullRequests,
     private val submitProjectTask: SubmitProjectTask,
     private val submitProjectAnalysis: SubmitProjectAnalysis,
+    private val getWorkQueue: GetWorkQueue,
     private val registerIssue: RegisterIssue,
     private val gitHubSite: GitHubSite,
     private val clock: Clock,
 ) {
+    @GetMapping("/ui/projects/queue")
+    fun queue(viewer: Viewer, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
+        val shown: WorkQueuePage = readShownPage(page, { it.rows.isEmpty() }) { WorkQueuePage(getWorkQueue.execute(viewer, it), Times(clock)) }
+        model.addAttribute("page", shown)
+        return "ui/work-queue"
+    }
+
     // page는 1부터 센다. 아래도 같다. 작업과 PR의 목록은 없는 쪽이면 첫 쪽을 보여 준다.
     @GetMapping("/ui/projects/{id}/issues")
     fun issues(viewer: Viewer, @PathVariable id: String, @RequestParam(defaultValue = "1") page: Int, model: Model): String {
