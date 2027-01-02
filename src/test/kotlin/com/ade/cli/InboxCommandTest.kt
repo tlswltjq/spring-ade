@@ -138,15 +138,21 @@ class InboxCommandTest(
     }
 
     @Test
-    @DisplayName("묶음마다 화면처럼 오래 기다린 것부터 50개까지 출력하고 건수는 모두 센다")
+    @DisplayName("묶음마다 오래 기다린 것부터 50개까지 출력하고 건수는 모두 센다 (작업 공간이 여럿이고 프로젝트와 작업이 한 묶음이어도 같다)")
     fun limitsRows() {
-        val project: Project = projects.create(projects.viewer(), name = "octo/many")
-        (1..52).forEach { insert(project, it, "FAILED", minutesAgo = 100 - it) }
+        // 실패한 작업이 두 작업 공간에 번갈아 있고, 가장 오래 기다린 것은 막힌 프로젝트다.
+        val mine: Viewer = projects.viewer()
+        val many: Project = projects.create(mine, name = "octo/many")
+        val more: Project = projects.create(projects.viewer(), name = "octo/more")
+        (1..52).forEach { insert(if (it % 2 == 1) many else more, it, "FAILED", minutesAgo = 100 - it) }
+        val blocked: Project = projects.create(mine, ProjectState.BLOCKED, name = "octo/gone")
+        jdbcClient.sql("insert into project_audit (action, detail, created_at, project_id) values ('BLOCK', '', utc_timestamp(6) - interval 3 hour, ?)").param(blocked.id.value).update()
 
         val printed: Printed = run()
-        assertEquals(listOf("할 일 52건: 실패 52", "", "멈춘 일 52건", "#1 · octo/many · 실패 · 실패한 지 1시간"), printed.out.lines().take(4))
-        assertEquals(50, printed.out.lines().count { it.startsWith("#") })
-        assertTrue(printed.out.endsWith("    GitHub: https://github.com/octo/many/issues/50\n    오래 기다린 것부터 50개까지 출력했습니다.\n"), printed.out)
+        assertEquals(listOf("할 일 53건: 멈춤 1, 실패 52", "", "멈춘 일 53건", "octo/gone · 접근 불가 · 멈춘 지 3시간"), printed.out.lines().take(4))
+        // 프로젝트 1개와 작업 49개다. 화면은 이 묶음에서 프로젝트와 작업을 50개씩 보여 준다.
+        assertEquals((1..49).map { "#$it · octo/${if (it % 2 == 1) "many" else "more"} · 실패 · " }, printed.out.lines().filter { it.startsWith("#") }.map { it.substringBeforeLast("실패한 지") })
+        assertTrue(printed.out.endsWith("    GitHub: https://github.com/octo/many/issues/49\n    오래 기다린 것부터 50개까지 출력했습니다.\n"), printed.out)
     }
 
     @Test

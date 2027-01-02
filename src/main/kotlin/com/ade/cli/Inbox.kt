@@ -185,8 +185,10 @@ class InboxCommand(
         page.groups.forEach { group ->
             say("")
             say("${group.label} ${group.count}건")
-            group.rows.forEach { print(it) }
-            if (group.hasMore) say(MORE)
+            // 멈춘 일은 프로젝트와 작업을 PAGE_SIZE개씩 읽어 합친 묶음이다. 합친 뒤에도 오래 기다린 것부터 PAGE_SIZE개만 남긴다.
+            val rows: List<InboxRow> = group.rows.take(Inbox.PAGE_SIZE)
+            rows.forEach { print(it) }
+            if (group.count > rows.size) say(MORE)
         }
     }
 
